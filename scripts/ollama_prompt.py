@@ -10,6 +10,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 BASE_URL = "http://127.0.0.1:11434/api/generate"
+FAST_OPTIONS = {
+    "temperature": 0.2,
+    "num_ctx": 1024,
+    "num_predict": 120,
+    "num_thread": 8,
+}
 
 
 def generate(model: str, prompt: str) -> str:
@@ -18,6 +24,7 @@ def generate(model: str, prompt: str) -> str:
             "model": model,
             "prompt": prompt,
             "stream": False,
+            "options": FAST_OPTIONS,
         }
     ).encode("utf-8")
     request = Request(
@@ -42,8 +49,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--model",
-        default="llama3.1",
-        help="Modelo local de Ollama a utilizar. Por defecto: llama3.1",
+        default="qwen2.5:3b-instruct",
+        help="Modelo local de Ollama a utilizar. Por defecto: qwen2.5:3b-instruct",
     )
     args = parser.parse_args()
 
@@ -53,7 +60,7 @@ def main() -> int:
         print(f"Error HTTP de Ollama: {exc.code} {exc.reason}")
         return 1
     except URLError as exc:
-        print("No se pudo conectar con Ollama. Comprueba que el servidor sigue activo.")
+        print("No se pudo conectar con Ollama. Comprueba el host configurado y que el servidor sigue activo.")
         print(f"Detalle: {exc}")
         return 1
 

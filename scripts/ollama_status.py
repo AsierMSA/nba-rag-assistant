@@ -20,12 +20,12 @@ def main() -> int:
     try:
         tags = fetch_json("/api/tags")
     except URLError as exc:
-        print("No se pudo conectar con Ollama en http://127.0.0.1:11434")
+        print(f"No se pudo conectar con Ollama en {BASE_URL}")
         print(f"Detalle: {exc}")
         return 1
 
     models = tags.get("models", [])
-    print("Servidor Ollama activo.")
+    print("Servidor Ollama activo en http://127.0.0.1:11434.")
     if not models:
         print("No hay modelos descargados.")
         return 0
