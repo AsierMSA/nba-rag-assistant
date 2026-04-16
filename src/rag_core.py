@@ -26,6 +26,9 @@ OLLAMA_BIN = Path("/home/asier/.local/bin/ollama")
 OLLAMA_LOG = Path("/home/asier/.local/share/ollama/serve.log")
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"
+DEFAULT_CHUNK_SIZE = 1200
+DEFAULT_CHUNK_OVERLAP = 500
+DEFAULT_INGEST_BATCH_SIZE = 25
 DEFAULT_NUM_THREADS = min(max((os.cpu_count() or 8) - 2, 4), 12)
 INDEX_VERSION = 3
 FAST_GENERATION_OPTIONS = {
@@ -56,6 +59,9 @@ class DocumentState:
     file_size: int
     modified_time: int
     index_version: int
+    embedding_model: str = DEFAULT_EMBED_MODEL
+    chunk_size: int = DEFAULT_CHUNK_SIZE
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
 
 
 RULES_HINT_TERMS = {
@@ -226,10 +232,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
         existing_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
         }
-        if "index_version" not in existing_columns:
-            conn.execute(
-                "ALTER TABLE documents ADD COLUMN index_version INTEGER NOT NULL DEFAULT 1"
-            )
+        document_columns = {
+            "index_version": "INTEGER NOT NULL DEFAULT 1",
+            "embedding_model": f"TEXT NOT NULL DEFAULT '{DEFAULT_EMBED_MODEL}'",
+            "chunk_size": f"INTEGER NOT NULL DEFAULT {DEFAULT_CHUNK_SIZE}",
+            "chunk_overlap": f"INTEGER NOT NULL DEFAULT {DEFAULT_CHUNK_OVERLAP}",
+        }
+        for column_name, column_ddl in document_columns.items():
+            if column_name not in existing_columns:
+                conn.execute(
+                    f"ALTER TABLE documents ADD COLUMN {column_name} {column_ddl}"
+                )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS chunks (
@@ -263,6 +276,16 @@ def delete_document_chunks(source_file: str, db_path: Path = DB_PATH) -> None:
         conn.execute("DELETE FROM documents WHERE source_file = ?", (source_file,))
 
 
+def delete_documents_not_in(
+    active_source_files: set[str], db_path: Path = DB_PATH
+) -> list[str]:
+    existing_states = fetch_document_states(db_path)
+    stale_source_files = sorted(set(existing_states) - active_source_files)
+    for source_file in stale_source_files:
+        delete_document_chunks(source_file, db_path)
+    return stale_source_files
+
+
 def store_chunks(chunks: list[ChunkRecord], db_path: Path = DB_PATH) -> None:
     rows = [
         (
@@ -286,33 +309,130 @@ def store_chunks(chunks: list[ChunkRecord], db_path: Path = DB_PATH) -> None:
         )
 
 
-def upsert_document_state(document: DocumentState, db_path: Path = DB_PATH) -> None:
+def replace_document_chunks(
+    document: DocumentState,
+    chunks: list[ChunkRecord],
+    db_path: Path = DB_PATH,
+) -> None:
+    rows = [
+        (
+            chunk.source_file,
+            chunk.page_start,
+            chunk.page_end,
+            chunk.chunk_index,
+            chunk.content,
+            json.dumps(chunk.embedding),
+        )
+        for chunk in chunks
+    ]
     with sqlite3.connect(db_path) as conn:
         conn.execute(
+            "DELETE FROM chunks WHERE source_file = ?",
+            (document.source_file,),
+        )
+        conn.executemany(
             """
-            INSERT INTO documents (source_file, file_size, modified_time, index_version)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO chunks (
+                source_file, page_start, page_end, chunk_index, content, embedding
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        conn.execute(
+            """
+            INSERT INTO documents (
+                source_file,
+                file_size,
+                modified_time,
+                index_version,
+                embedding_model,
+                chunk_size,
+                chunk_overlap
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source_file) DO UPDATE SET
                 file_size = excluded.file_size,
                 modified_time = excluded.modified_time,
-                index_version = excluded.index_version
+                index_version = excluded.index_version,
+                embedding_model = excluded.embedding_model,
+                chunk_size = excluded.chunk_size,
+                chunk_overlap = excluded.chunk_overlap
             """,
             (
                 document.source_file,
                 document.file_size,
                 document.modified_time,
                 document.index_version,
+                document.embedding_model,
+                document.chunk_size,
+                document.chunk_overlap,
+            ),
+        )
+
+
+def upsert_document_state(document: DocumentState, db_path: Path = DB_PATH) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO documents (
+                source_file,
+                file_size,
+                modified_time,
+                index_version,
+                embedding_model,
+                chunk_size,
+                chunk_overlap
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_file) DO UPDATE SET
+                file_size = excluded.file_size,
+                modified_time = excluded.modified_time,
+                index_version = excluded.index_version,
+                embedding_model = excluded.embedding_model,
+                chunk_size = excluded.chunk_size,
+                chunk_overlap = excluded.chunk_overlap
+            """,
+            (
+                document.source_file,
+                document.file_size,
+                document.modified_time,
+                document.index_version,
+                document.embedding_model,
+                document.chunk_size,
+                document.chunk_overlap,
             ),
         )
 
 
 def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
     with sqlite3.connect(db_path) as conn:
+        table_exists = conn.execute(
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'documents'
+            """
+        ).fetchone()
+        if not table_exists:
+            return {}
+
+        existing_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
+        }
+        optional_columns = {
+            "index_version": "1",
+            "embedding_model": f"'{DEFAULT_EMBED_MODEL}'",
+            "chunk_size": str(DEFAULT_CHUNK_SIZE),
+            "chunk_overlap": str(DEFAULT_CHUNK_OVERLAP),
+        }
+        select_columns = ["source_file", "file_size", "modified_time"]
+        for column_name, default_value in optional_columns.items():
+            if column_name in existing_columns:
+                select_columns.append(column_name)
+            else:
+                select_columns.append(f"{default_value} AS {column_name}")
         rows = conn.execute(
-            """
-            SELECT source_file, file_size, modified_time, index_version
-            FROM documents
-            """
+            f"SELECT {', '.join(select_columns)} FROM documents"
         ).fetchall()
     return {
         row[0]: DocumentState(
@@ -320,6 +440,9 @@ def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
             file_size=row[1],
             modified_time=row[2],
             index_version=row[3],
+            embedding_model=row[4],
+            chunk_size=row[5],
+            chunk_overlap=row[6],
         )
         for row in rows
     }
@@ -370,8 +493,8 @@ def normalize_text(text: str) -> str:
 def chunk_pages(
     source_file: str,
     pages: list[str],
-    chunk_size: int = 1200,
-    overlap: int = 500,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    overlap: int = DEFAULT_CHUNK_OVERLAP,
 ) -> list[tuple[int, int, int, str]]:
     chunks: list[tuple[int, int, int, str]] = []
     current_text = ""

@@ -16,6 +16,7 @@ nba-rag-assistant/
 ├── data/
 ├── docs/
 ├── src/
+├── tests/
 └── scripts/
     ├── ask_docs.py
     ├── ingest_docs.py
@@ -61,6 +62,21 @@ Indexar los PDFs de `docs/` para RAG:
 python3 scripts/ingest_docs.py
 ```
 
+La indexacion es incremental: reutiliza documentos sin cambios y guarda en SQLite
+el tamano, la fecha de modificacion, la version de indice, el modelo de embeddings
+y la configuracion de chunking. Tambien elimina del indice documentos que ya no
+esten en `docs/`.
+
+Opciones utiles de ingesta:
+
+```bash
+python3 scripts/ingest_docs.py --dry-run
+python3 scripts/ingest_docs.py --force
+python3 scripts/ingest_docs.py --reset
+python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
+python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
+```
+
 Hacer preguntas sobre la normativa cargada:
 
 ```bash
@@ -76,7 +92,22 @@ python3 scripts/ask_docs.py "What is the salary cap?" --source cba --top-k 3
 python3 scripts/ask_docs.py "What is the salary cap?" --source cba --top-k 3 --model llama3.1
 ```
 
+Ver solo el contexto recuperado, sin generar respuesta:
+
+```bash
+python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 1 --context-only
+```
+
+## Tests
+
+Pruebas unitarias del core RAG sin depender de Ollama:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
 ## Siguiente paso recomendado
 
-Optimizar el modo local por CPU: menos contexto, mejor streaming y una indexacion
-incremental para no recalcular todo cada vez.
+Crear un pequeno conjunto de evaluacion con preguntas esperadas, fuentes correctas
+y metricas simples de recuperacion para comparar configuraciones de chunking,
+`top-k` y modelos locales.

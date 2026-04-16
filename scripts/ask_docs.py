@@ -66,7 +66,21 @@ def main() -> int:
         default=DEFAULT_CHAT_MODEL,
         help=f"Modelo de Ollama para generar la respuesta. Por defecto: {DEFAULT_CHAT_MODEL}",
     )
+    parser.add_argument(
+        "--embedding-model",
+        default=DEFAULT_EMBED_MODEL,
+        help=f"Modelo de Ollama para embeber la pregunta. Por defecto: {DEFAULT_EMBED_MODEL}",
+    )
+    parser.add_argument(
+        "--context-only",
+        action="store_true",
+        help="Solo muestra el contexto recuperado, sin llamar al modelo generativo.",
+    )
     args = parser.parse_args()
+    if args.top_k <= 0:
+        parser.error("--top-k debe ser mayor que cero")
+    if args.max_chunk_chars <= 0:
+        parser.error("--max-chunk-chars debe ser mayor que cero")
 
     chunks = fetch_all_chunks()
     if not chunks:
@@ -80,7 +94,7 @@ def main() -> int:
     )
     retrieval_question = build_retrieval_query(args.question, source_preference)
     try:
-        question_embedding = embed_text(retrieval_question, model=DEFAULT_EMBED_MODEL)
+        question_embedding = embed_text(retrieval_question, model=args.embedding_model)
     except RagError as exc:
         print(f"Error al generar el embedding de la pregunta: {exc}")
         return 1
@@ -122,6 +136,9 @@ def main() -> int:
             f"- [Fuente {index}] {chunk.source_file} paginas {chunk.page_start}-{chunk.page_end}: "
             f"{preview}..."
         )
+
+    if args.context_only:
+        return 0
 
     print("\nRespuesta:\n")
     try:
