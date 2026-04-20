@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>NBA RAG Chat</title>
+    <link rel="stylesheet" href="/static/style.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="side-panel" aria-label="Panel de control">
+        <div class="brand-block">
+          <div class="court-mark" aria-hidden="true">
+            <span></span>
+          </div>
+          <div>
+            <h1>NBA RAG</h1>
+            <p id="statusLine">Indice: cargando</p>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="modeSelect">Modo</label>
+          <select id="modeSelect">
+            <option value="answer">Responder</option>
+            <option value="context">Solo fuentes</option>
+            <option value="compare">Comparar</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="sourceSelect">Fuente</label>
+          <select id="sourceSelect">
+            <option value="auto">Auto</option>
+            <option value="rules">Reglas</option>
+            <option value="cba">CBA</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="topKInput">Top K</label>
+          <input id="topKInput" type="number" min="1" max="8" value="4">
+        </div>
+
+        <div class="control-row">
+          <label for="chunkInput">Contexto</label>
+          <input id="chunkInput" type="number" min="160" max="1400" step="20" value="450">
+        </div>
+
+        <div class="control-group">
+          <label for="modelInput">Modelo chat</label>
+          <select id="modelInput">
+            <option value="qwen2.5:3b-instruct">qwen2.5:3b-instruct</option>
+            <option value="llama3.1">llama3.1</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="embeddingInput">Embeddings</label>
+          <select id="embeddingInput">
+            <option value="nomic-embed-text">nomic-embed-text</option>
+            <option value="mxbai-embed-large">mxbai-embed-large</option>
+            <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
+            <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
+          </select>
+        </div>
+
+        <div class="quick-actions" aria-label="Preguntas rapidas">
+          <button type="button" data-prompt="Que es una violacion de pasos segun las reglas NBA?">Pasos</button>
+          <button type="button" data-prompt="Que dice el CBA sobre el salary cap?">Salary cap</button>
+          <button type="button" data-prompt="Compara luxury tax y salary cap en el CBA.">Luxury tax</button>
+        </div>
+
+        <div class="index-panel">
+          <h2>Indice</h2>
+          <div id="indexStats" class="index-stats"></div>
+        </div>
+      </aside>
+
+      <section class="chat-panel" aria-label="Chat RAG">
+        <header class="chat-topbar">
+          <div>
+            <h2>Chatbot normativo NBA</h2>
+            <p id="retrievalLine">Sesion local</p>
+          </div>
+          <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">x</button>
+        </header>
+
+        <div id="chatLog" class="chat-log" aria-live="polite">
+          <article class="message assistant">
+            <div class="message-body">
+              Listo.
+            </div>
+          </article>
+        </div>
+
+        <div id="sourceRail" class="source-rail" aria-label="Fuentes recuperadas"></div>
+
+        <form id="chatForm" class="composer">
+          <textarea id="questionInput" rows="2" placeholder="Pregunta sobre normativa NBA..." required></textarea>
+          <button id="sendButton" type="submit" title="Enviar" aria-label="Enviar">
+            <span aria-hidden="true">&gt;</span>
+            <span>Enviar</span>
+          </button>
+        </form>
+      </section>
+    </main>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

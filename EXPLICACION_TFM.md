@@ -346,3 +346,47 @@ Con eso se podrian comparar configuraciones:
 Asi el TFM pasaria de "he construido un sistema RAG" a "he construido y evaluado
 un sistema RAG bajo varias configuraciones".
 
+## 14. Nueva mejora: UI web tipo chatbot y optimizacion
+
+Se ha anadido una interfaz web local para consultar el sistema como un chatbot:
+
+```bash
+python3 scripts/web_chat.py
+```
+
+La aplicacion queda disponible en:
+
+```text
+http://127.0.0.1:8000
+```
+
+La UI no sustituye al script de terminal, sino que usa el mismo nucleo RAG. Esto
+es importante porque evita tener dos implementaciones distintas de la misma
+logica.
+
+Funcionalidades nuevas de la interfaz:
+
+- Modo respuesta normal con citas.
+- Modo "solo fuentes" para inspeccionar la recuperacion sin generacion.
+- Modo comparacion entre reglas NBA y CBA.
+- Seleccion de fuente: automatico, reglas o CBA.
+- Ajuste de `top-k` y longitud maxima de contexto.
+- Cambio de modelo generativo y modelo de embeddings desde la propia interfaz.
+- Panel de estado del indice con numero de documentos y chunks.
+
+Tambien se ha optimizado el programa:
+
+- Se ha creado `retrieve_context` en `src/rag_core.py` para centralizar la
+  recuperacion.
+- `scripts/ask_docs.py` ahora reutiliza esa funcion en vez de repetir la logica.
+- Las consultas usan cache del indice SQLite mientras la base de datos no cambie.
+- La ingesta usa embeddings por lotes con `embed_texts`, reduciendo llamadas HTTP
+  a Ollama.
+- El servidor web usa streaming para mostrar la respuesta mientras se genera.
+
+Como explicacion breve para la memoria:
+
+> La incorporacion de una UI tipo chatbot mejora la usabilidad del prototipo y
+> permite probar el RAG de forma mas cercana a un producto real. Al mismo tiempo,
+> la logica de recuperacion se ha centralizado y optimizado, reduciendo
+> duplicacion de codigo y llamadas innecesarias durante la ingesta y consulta.

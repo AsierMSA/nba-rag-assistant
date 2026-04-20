@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Indexa los PDFs de docs/ en SQLite con embeddings de Ollama."""
+"""Indexa los PDFs de docs/ en SQLite con embeddings locales o Gemini."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -26,9 +27,10 @@ from rag_core import (  # noqa: E402
     chunk_pages,
     clear_chunks,
     delete_documents_not_in,
-    embed_text,
+    embed_texts,
     fetch_document_states,
     init_db,
+    is_google_embedding_model,
     pdf_to_pages,
     replace_document_chunks,
 )
@@ -45,6 +47,13 @@ def non_negative_int(value: str) -> int:
     parsed = int(value)
     if parsed < 0:
         raise argparse.ArgumentTypeError("debe ser cero o un entero positivo")
+    return parsed
+
+
+def non_negative_float(value: str) -> float:
+    parsed = float(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("debe ser cero o un numero positivo")
     return parsed
 
 
@@ -70,7 +79,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--embedding-model",
         default=DEFAULT_EMBED_MODEL,
-        help=f"Modelo local de embeddings. Por defecto: {DEFAULT_EMBED_MODEL}",
+        help=f"Modelo de embeddings. Por defecto: {DEFAULT_EMBED_MODEL}",
     )
     parser.add_argument(
         "--chunk-size",
@@ -93,6 +102,27 @@ def parse_args() -> argparse.Namespace:
             f"Por defecto: {DEFAULT_INGEST_BATCH_SIZE}"
         ),
     )
+    parser.add_argument(
+        "--request-delay",
+        type=non_negative_float,
+        default=None,
+        help=(
+            "Segundos de pausa entre lotes de embeddings. "
+            "Por defecto: 2.0 con Google y 0.0 con Ollama."
+        ),
+    )
+    parser.add_argument(
+        "--retry-delay",
+        type=non_negative_float,
+        default=30.0,
+        help="Segundos de espera tras un error temporal de cuota. Por defecto: 30.0",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=non_negative_int,
+        default=3,
+        help="Reintentos por lote tras error de embeddings. Por defecto: 3",
+    )
     args = parser.parse_args()
     if args.overlap >= args.chunk_size:
         parser.error("--overlap debe ser menor que --chunk-size")
@@ -101,6 +131,47 @@ def parse_args() -> argparse.Namespace:
             "--reset no se combina con --dry-run porque dry-run no modifica SQLite"
         )
     return args
+
+
+def effective_request_delay(args: argparse.Namespace) -> float:
+    if args.request_delay is not None:
+        return args.request_delay
+    if is_google_embedding_model(args.embedding_model):
+        return 2.0
+    return 0.0
+
+
+def embed_batch_with_retries(
+    texts: list[str],
+    args: argparse.Namespace,
+) -> list[list[float]]:
+    for attempt in range(args.max_retries + 1):
+        try:
+            return embed_texts(
+                texts,
+                model=args.embedding_model,
+                task_type="RETRIEVAL_DOCUMENT",
+            )
+        except RagError as exc:
+            message = str(exc).lower()
+            retryable = (
+                "429" in message
+                or "too many requests" in message
+                or "quota" in message
+                or "rate" in message
+                or "temporar" in message
+            )
+            if not retryable or attempt >= args.max_retries:
+                raise
+            wait_seconds = args.retry_delay * (attempt + 1)
+            print(
+                "  limite temporal al generar embeddings; "
+                f"reintentando en {wait_seconds:.1f}s "
+                f"({attempt + 1}/{args.max_retries})"
+            )
+            time.sleep(wait_seconds)
+
+    raise RagError("No se pudieron generar embeddings tras los reintentos.")
 
 
 def build_document_state(pdf_path: Path, args: argparse.Namespace) -> DocumentState:
@@ -147,6 +218,7 @@ def state_change_reason(
 
 def main() -> int:
     args = parse_args()
+    request_delay = effective_request_delay(args)
     pdf_files = sorted(DOCS_DIR.glob("*.pdf"))
     if not pdf_files:
         print("No se encontraron PDFs en la carpeta docs/.")
@@ -156,7 +228,8 @@ def main() -> int:
     print(
         "Configuracion: "
         f"chunk_size={args.chunk_size}, overlap={args.overlap}, "
-        f"version_indice={INDEX_VERSION}"
+        f"version_indice={INDEX_VERSION}, batch_size={args.batch_size}, "
+        f"request_delay={request_delay:.1f}s"
     )
     if args.dry_run:
         existing_states = fetch_document_states() if DB_PATH.exists() else {}
@@ -213,27 +286,32 @@ def main() -> int:
             print(f"  {len(raw_chunks)} chunks generados")
             records: list[ChunkRecord] = []
 
-            for position, (chunk_index, page_start, page_end, content) in enumerate(
-                raw_chunks, start=1
-            ):
-                embedding = embed_text(content, model=args.embedding_model)
-                records.append(
-                    ChunkRecord(
-                        source_file=pdf_path.name,
-                        page_start=page_start,
-                        page_end=page_end,
-                        chunk_index=chunk_index,
-                        content=content,
-                        embedding=embedding,
-                    )
+            for batch_start in range(0, len(raw_chunks), args.batch_size):
+                batch = raw_chunks[batch_start: batch_start + args.batch_size]
+                embeddings = embed_batch_with_retries(
+                    [content for _, _, _, content in batch],
+                    args=args,
                 )
-                if position % args.batch_size == 0:
-                    print(
-                        f"  embeddings generados: {position}/{len(raw_chunks)}"
+                for (chunk_index, page_start, page_end, content), embedding in zip(
+                    batch,
+                    embeddings,
+                ):
+                    records.append(
+                        ChunkRecord(
+                            source_file=pdf_path.name,
+                            page_start=page_start,
+                            page_end=page_end,
+                            chunk_index=chunk_index,
+                            content=content,
+                            embedding=embedding,
+                        )
                     )
-
-            if raw_chunks and len(raw_chunks) % args.batch_size != 0:
-                print(f"  embeddings generados: {len(raw_chunks)}/{len(raw_chunks)}")
+                print(
+                    "  embeddings generados: "
+                    f"{min(batch_start + len(batch), len(raw_chunks))}/{len(raw_chunks)}"
+                )
+                if request_delay > 0 and batch_start + len(batch) < len(raw_chunks):
+                    time.sleep(request_delay)
             replace_document_chunks(current_state, records)
             reindexed_files += 1
             total_chunks += len(raw_chunks)

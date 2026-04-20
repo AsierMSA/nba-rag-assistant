@@ -11,6 +11,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+import rag_core  # noqa: E402
 from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
@@ -49,7 +50,15 @@ class RagCoreTests(unittest.TestCase):
             "rules",
         )
         self.assertEqual(
+            detect_source_preference("Cuanto dura un partido de la NBA?"),
+            "rules",
+        )
+        self.assertEqual(
             detect_source_preference("What is the salary cap?"),
+            "cba",
+        )
+        self.assertEqual(
+            detect_source_preference("Cual es el limite salarial de los equipos?"),
             "cba",
         )
         self.assertIsNone(detect_source_preference("Resume el contexto principal"))
@@ -59,6 +68,12 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertIn("luxury tax", query)
         self.assertIn("tax level", query)
+
+        salary_query = build_retrieval_query(
+            "Cual es el limite salarial de los equipos?",
+            "cba",
+        )
+        self.assertIn("salary cap", salary_query)
 
     def test_rank_chunks_respects_source_preference(self) -> None:
         chunks = [
@@ -147,6 +162,126 @@ class RagCoreTests(unittest.TestCase):
         self.assertEqual(states["doc.pdf"], state)
         self.assertEqual(len(stored_chunks), 1)
         self.assertEqual(stored_chunks[0].embedding, [0.1, 0.2])
+
+    def test_embed_texts_sends_batch_to_ollama(self) -> None:
+        old_ollama_request = rag_core.ollama_request
+
+        def fake_ollama_request(path: str, payload: dict) -> dict:
+            self.assertEqual(path, "/api/embed")
+            self.assertEqual(payload["input"], ["first", "second"])
+            return {"embeddings": [[0.1], [0.2]]}
+
+        rag_core.ollama_request = fake_ollama_request
+        try:
+            embeddings = rag_core.embed_texts(["first", "second"], model="test")
+        finally:
+            rag_core.ollama_request = old_ollama_request
+
+        self.assertEqual(embeddings, [[0.1], [0.2]])
+
+    def test_retrieve_context_returns_ranked_context_without_ollama(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=3,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=1,
+                    page_end=1,
+                    chunk_index=0,
+                    content="salary cap tax level",
+                    embedding=[1.0, 0.0],
+                ),
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=2,
+                    page_end=2,
+                    chunk_index=1,
+                    content="rookie scale contract",
+                    embedding=[0.0, 1.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            try:
+                result = rag_core.retrieve_context(
+                    "What is the salary cap?",
+                    top_k=1,
+                    source="cba",
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+
+        self.assertEqual(result.source_preference, "cba")
+        self.assertEqual(result.contexts[0].content, "salary cap tax level")
+
+    def test_retrieve_context_rejects_embedding_model_mismatch(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=3,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=1,
+                    page_end=1,
+                    chunk_index=0,
+                    content="salary cap tax level",
+                    embedding=[1.0, 0.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            try:
+                with self.assertRaises(rag_core.RagError):
+                    rag_core.retrieve_context(
+                        "What is the salary cap?",
+                        top_k=1,
+                        source="cba",
+                        db_path=db_path,
+                        embedding_model="other-embed",
+                    )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
 
 
 if __name__ == "__main__":

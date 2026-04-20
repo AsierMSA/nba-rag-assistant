@@ -26,11 +26,24 @@ OLLAMA_BIN = Path("/home/asier/.local/bin/ollama")
 OLLAMA_LOG = Path("/home/asier/.local/share/ollama/serve.log")
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"
+SUGGESTED_CHAT_MODELS = (
+    DEFAULT_CHAT_MODEL,
+    "llama3.1",
+)
+SUGGESTED_EMBED_MODELS = (
+    DEFAULT_EMBED_MODEL,
+    "mxbai-embed-large",
+    "snowflake-arctic-embed",
+    "google:gemini-embedding-001",
+)
 DEFAULT_CHUNK_SIZE = 1200
 DEFAULT_CHUNK_OVERLAP = 500
 DEFAULT_INGEST_BATCH_SIZE = 25
 DEFAULT_NUM_THREADS = min(max((os.cpu_count() or 8) - 2, 4), 12)
 INDEX_VERSION = 3
+GOOGLE_EMBED_PREFIX = "google:"
+GOOGLE_EMBEDDING_MODELS = {"gemini-embedding-001"}
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 FAST_GENERATION_OPTIONS = {
     "temperature": 0.1,
     "num_ctx": 2048,
@@ -64,7 +77,21 @@ class DocumentState:
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
 
 
+@dataclass
+class RetrievalResult:
+    source_preference: str | None
+    retrieval_question: str
+    contexts: list[ChunkRecord]
+    total_chunks: int
+
+
 RULES_HINT_TERMS = {
+    "duracion",
+    "duración",
+    "dura un partido",
+    "dura el partido",
+    "game duration",
+    "game length",
     "traveling",
     "travelling",
     "steps",
@@ -86,10 +113,18 @@ RULES_HINT_TERMS = {
     "playing rules",
     "referee",
     "official rule",
+    "periodo",
+    "período",
+    "period",
+    "playing time",
+    "tiempo de juego",
 }
 
 CBA_HINT_TERMS = {
+    "cap salarial",
     "salary cap",
+    "limite salarial",
+    "límite salarial",
     "luxury tax",
     "bird rights",
     "mid-level exception",
@@ -106,6 +141,9 @@ CBA_HINT_TERMS = {
 }
 
 CBA_DEFINITION_ALIASES = {
+    "cap salarial": ["salary cap"],
+    "limite salarial": ["salary cap"],
+    "límite salarial": ["salary cap"],
     "luxury tax": ["tax level"],
     "tax": ["tax level"],
     "bird rights": ["qualifying veteran free agent exception", "larry bird exception"],
@@ -125,6 +163,26 @@ RULES_DEFINITION_ALIASES = {
 }
 
 RETRIEVAL_TERM_ALIASES = {
+    "cuanto dura": [
+        "timing",
+        "all periods of regulation play in the nba will be twelve minutes",
+        "all overtime periods of play will be five minutes",
+    ],
+    "cuánto dura": [
+        "timing",
+        "all periods of regulation play in the nba will be twelve minutes",
+        "all overtime periods of play will be five minutes",
+    ],
+    "duracion": [
+        "timing",
+        "all periods of regulation play in the nba will be twelve minutes",
+        "all overtime periods of play will be five minutes",
+    ],
+    "duración": [
+        "timing",
+        "all periods of regulation play in the nba will be twelve minutes",
+        "all overtime periods of play will be five minutes",
+    ],
     "pasos": ["steps", "pivot foot", "traveling", "traveling violation"],
     "steps": ["steps", "pivot foot", "traveling", "traveling violation"],
     "falta": ["foul", "personal foul"],
@@ -132,6 +190,8 @@ RETRIEVAL_TERM_ALIASES = {
     "doble drible": ["double dribble"],
     "dobles": ["double dribble"],
     "cap salarial": ["salary cap"],
+    "limite salarial": ["salary cap"],
+    "límite salarial": ["salary cap"],
     "impuesto de lujo": ["luxury tax", "tax level"],
     "derechos bird": ["bird rights", "qualifying veteran free agent exception"],
 }
@@ -181,6 +241,53 @@ def ollama_is_available(timeout: float = 2.0) -> bool:
             return response.status == 200
     except Exception:
         return False
+
+
+def ollama_model_names(timeout: float = 1.5) -> list[str]:
+    try:
+        with urlopen(f"{OLLAMA_HOST}/api/tags", timeout=timeout) as response:
+            data = json.load(response)
+    except Exception:
+        return []
+
+    names = []
+    for model in data.get("models", []):
+        name = model.get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    return names
+
+
+def model_catalog() -> dict:
+    installed = ollama_model_names()
+    installed_embeddings = [
+        model for model in installed if "embed" in model.lower()
+    ]
+    installed_chat = [
+        model for model in installed if model not in installed_embeddings
+    ]
+    return {
+        "installed": installed,
+        "chat_models": unique_model_names(
+            [*SUGGESTED_CHAT_MODELS, *installed_chat]
+        ),
+        "embedding_models": unique_model_names(
+            [*SUGGESTED_EMBED_MODELS, *installed_embeddings]
+        ),
+    }
+
+
+def unique_model_names(models: list[str]) -> list[str]:
+    names = []
+    seen = set()
+    for model in models:
+        normalized = model.strip()
+        key = normalized.removesuffix(":latest")
+        if not normalized or key in seen:
+            continue
+        seen.add(key)
+        names.append(normalized)
+    return names
 
 
 def start_ollama_server() -> None:
@@ -449,7 +556,18 @@ def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
 
 
 def fetch_all_chunks(db_path: Path = DB_PATH) -> list[ChunkRecord]:
+    if not db_path.exists():
+        return []
     with sqlite3.connect(db_path) as conn:
+        table_exists = conn.execute(
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'chunks'
+            """
+        ).fetchone()
+        if not table_exists:
+            return []
         rows = conn.execute(
             """
             SELECT source_file, page_start, page_end, chunk_index, content, embedding
@@ -469,6 +587,86 @@ def fetch_all_chunks(db_path: Path = DB_PATH) -> list[ChunkRecord]:
         )
         for row in rows
     ]
+
+
+def index_signature(db_path: Path = DB_PATH) -> tuple[str, int, int]:
+    if not db_path.exists():
+        return str(db_path), 0, 0
+    stat = db_path.stat()
+    return str(db_path), stat.st_mtime_ns, stat.st_size
+
+
+@lru_cache(maxsize=4)
+def fetch_all_chunks_cached(
+    db_path_str: str,
+    modified_time_ns: int,
+    file_size: int,
+) -> tuple[ChunkRecord, ...]:
+    del modified_time_ns, file_size
+    return tuple(fetch_all_chunks(Path(db_path_str)))
+
+
+def fetch_query_chunks(db_path: Path = DB_PATH) -> list[ChunkRecord]:
+    return list(fetch_all_chunks_cached(*index_signature(db_path)))
+
+
+def index_stats(db_path: Path = DB_PATH) -> dict:
+    if not db_path.exists():
+        return {
+            "db_exists": False,
+            "db_path": str(db_path),
+            "document_count": 0,
+            "chunk_count": 0,
+            "sources": [],
+        }
+
+    with sqlite3.connect(db_path) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "documents" not in tables or "chunks" not in tables:
+            return {
+                "db_exists": True,
+                "db_path": str(db_path),
+                "document_count": 0,
+                "chunk_count": 0,
+                "sources": [],
+            }
+
+        chunk_count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        chunk_rows = conn.execute(
+            """
+            SELECT source_file, COUNT(id)
+            FROM chunks
+            GROUP BY source_file
+            ORDER BY source_file
+            """
+        ).fetchall()
+    states = fetch_document_states(db_path)
+    chunk_counts = {row[0]: row[1] for row in chunk_rows}
+
+    return {
+        "db_exists": True,
+        "db_path": str(db_path),
+        "document_count": len(states),
+        "chunk_count": chunk_count,
+        "sources": [
+            {
+                "source_file": state.source_file,
+                "file_size": state.file_size,
+                "modified_time": state.modified_time,
+                "index_version": state.index_version,
+                "embedding_model": state.embedding_model,
+                "chunk_size": state.chunk_size,
+                "chunk_overlap": state.chunk_overlap,
+                "chunks": chunk_counts.get(state.source_file, 0),
+            }
+            for state in sorted(states.values(), key=lambda item: item.source_file)
+        ],
+    }
 
 
 @lru_cache(maxsize=8)
@@ -617,12 +815,201 @@ def ollama_stream(path: str, payload: dict) -> Iterator[dict]:
         raise RagError(f"No se pudo conectar con Ollama en {OLLAMA_HOST}") from exc
 
 
-def embed_text(text: str, model: str = DEFAULT_EMBED_MODEL) -> list[float]:
-    data = ollama_request("/api/embed", {"model": model, "input": text})
+def embed_texts(
+    texts: list[str],
+    model: str = DEFAULT_EMBED_MODEL,
+    task_type: str | None = None,
+) -> list[list[float]]:
+    if not texts:
+        return []
+    if is_google_embedding_model(model):
+        return google_embed_texts(texts, model=model, task_type=task_type)
+
+    input_value: str | list[str] = texts[0] if len(texts) == 1 else texts
+    data = ollama_request("/api/embed", {"model": model, "input": input_value})
     embeddings = data.get("embeddings", [])
+    if not embeddings and "embedding" in data:
+        embeddings = [data["embedding"]]
     if not embeddings:
         raise RagError("Ollama no devolvio embeddings.")
-    return embeddings[0]
+    if len(embeddings) != len(texts):
+        raise RagError(
+            "Ollama devolvio un numero inesperado de embeddings "
+            f"({len(embeddings)} para {len(texts)} textos)."
+        )
+    return embeddings
+
+
+def embed_text(
+    text: str,
+    model: str = DEFAULT_EMBED_MODEL,
+    task_type: str | None = None,
+) -> list[float]:
+    return embed_texts([text], model=model, task_type=task_type)[0]
+
+
+def is_google_embedding_model(model: str) -> bool:
+    normalized = normalize_google_embedding_model(model)
+    return normalized in GOOGLE_EMBEDDING_MODELS
+
+
+def normalize_google_embedding_model(model: str) -> str:
+    normalized = model.strip()
+    if normalized.startswith(GOOGLE_EMBED_PREFIX):
+        normalized = normalized.removeprefix(GOOGLE_EMBED_PREFIX)
+    if normalized.startswith("models/"):
+        normalized = normalized.removeprefix("models/")
+    return normalized
+
+
+def google_embed_texts(
+    texts: list[str],
+    model: str,
+    task_type: str | None = None,
+) -> list[list[float]]:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RagError(
+            "Falta GEMINI_API_KEY para usar embeddings de Google. "
+            "Define la variable y reindexa con el mismo modelo."
+        )
+
+    model_id = normalize_google_embedding_model(model)
+    requests = []
+    for text in texts:
+        item = {
+            "model": f"models/{model_id}",
+            "content": {"parts": [{"text": text}]},
+        }
+        if task_type:
+            item["taskType"] = task_type
+        if task_type == "RETRIEVAL_DOCUMENT":
+            item["title"] = "NBA RAG document chunk"
+        requests.append(item)
+
+    body = json.dumps({"requests": requests}).encode("utf-8")
+    request = Request(
+        f"{GEMINI_API_BASE}/models/{model_id}:batchEmbedContents",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request) as response:
+            data = json.load(response)
+    except HTTPError as exc:
+        message = exc.read().decode("utf-8", errors="ignore")
+        raise RagError(
+            f"Error HTTP de Gemini embeddings: {exc.code} {exc.reason}. {message}"
+        ) from exc
+    except URLError as exc:
+        raise RagError("No se pudo conectar con Gemini embeddings.") from exc
+
+    embeddings = data.get("embeddings", [])
+    values = [
+        embedding.get("values")
+        for embedding in embeddings
+        if isinstance(embedding, dict) and isinstance(embedding.get("values"), list)
+    ]
+    if len(values) != len(texts):
+        raise RagError(
+            "Gemini devolvio un numero inesperado de embeddings "
+            f"({len(values)} para {len(texts)} textos)."
+        )
+    return values
+
+
+def retrieve_context(
+    question: str,
+    top_k: int = 4,
+    source: str = "auto",
+    embedding_model: str = DEFAULT_EMBED_MODEL,
+    max_chunk_chars: int = 450,
+    db_path: Path = DB_PATH,
+    use_cache: bool = True,
+) -> RetrievalResult:
+    if top_k <= 0:
+        raise RagError("top_k debe ser mayor que cero.")
+    if max_chunk_chars <= 0:
+        raise RagError("max_chunk_chars debe ser mayor que cero.")
+    if source not in {"auto", "rules", "cba"}:
+        raise RagError("source debe ser auto, rules o cba.")
+
+    chunks = fetch_query_chunks(db_path) if use_cache else fetch_all_chunks(db_path)
+    if not chunks:
+        raise RagError("No hay chunks indexados. Ejecuta primero scripts/ingest_docs.py.")
+    ensure_embedding_model_matches_index(embedding_model, db_path)
+
+    source_preference = detect_source_preference(question) if source == "auto" else source
+    retrieval_question = build_retrieval_query(question, source_preference)
+    question_embedding = embed_text(
+        retrieval_question,
+        model=embedding_model,
+        task_type="RETRIEVAL_QUERY",
+    )
+    selected = rank_chunks(
+        question=retrieval_question,
+        question_embedding=question_embedding,
+        chunks=chunks,
+        top_k=top_k,
+        source_preference=source_preference,
+    )
+
+    definition_context = find_definition_context(
+        question=question,
+        source_preference=source_preference,
+        max_chars=max(max_chunk_chars * 2, 700),
+    )
+    if definition_context:
+        selected = [definition_context, *selected]
+
+    deduped_selected = []
+    for chunk in selected:
+        if any(chunks_too_similar(chunk, existing) for existing in deduped_selected):
+            continue
+        deduped_selected.append(chunk)
+
+    return RetrievalResult(
+        source_preference=source_preference,
+        retrieval_question=retrieval_question,
+        contexts=deduped_selected[:top_k],
+        total_chunks=len(chunks),
+    )
+
+
+def ensure_embedding_model_matches_index(
+    embedding_model: str,
+    db_path: Path = DB_PATH,
+) -> None:
+    states = fetch_document_states(db_path)
+    if not states:
+        return
+
+    indexed_models = {
+        normalize_model_identity(state.embedding_model)
+        for state in states.values()
+    }
+    selected_model = normalize_model_identity(embedding_model)
+    if indexed_models == {selected_model}:
+        return
+
+    indexed_label = ", ".join(sorted(indexed_models))
+    raise RagError(
+        "El indice esta creado con embeddings "
+        f"{indexed_label}, pero la consulta usa {selected_model}. "
+        "Reindexa antes de cambiar el modelo: "
+        f"python3 scripts/ingest_docs.py --reset --embedding-model {embedding_model}"
+    )
+
+
+def normalize_model_identity(model: str) -> str:
+    normalized = model.strip()
+    if is_google_embedding_model(normalized):
+        return f"{GOOGLE_EMBED_PREFIX}{normalize_google_embedding_model(normalized)}"
+    return normalized.removesuffix(":latest")
 
 
 def answer_with_context(
@@ -644,7 +1031,7 @@ def answer_with_context(
         "/api/generate",
         {"model": model, "prompt": prompt, "stream": False, "options": FAST_GENERATION_OPTIONS},
     )
-    return data["response"].strip()
+    return ensure_source_citations(data["response"].strip(), len(contexts))
 
 
 def answer_with_context_stream(
@@ -662,13 +1049,31 @@ def answer_with_context_stream(
         )
 
     prompt = build_answer_prompt(question, context_blocks, retrieval_question)
+    answer_parts = []
     for payload in ollama_stream(
         "/api/generate",
         {"model": model, "prompt": prompt, "stream": True, "options": FAST_GENERATION_OPTIONS},
     ):
         token = payload.get("response", "")
         if token:
+            answer_parts.append(token)
             yield token
+    suffix = citation_suffix_if_missing("".join(answer_parts), len(contexts))
+    if suffix:
+        yield suffix
+
+
+def ensure_source_citations(answer: str, source_count: int) -> str:
+    suffix = citation_suffix_if_missing(answer, source_count)
+    if not suffix:
+        return answer
+    return f"{answer}{suffix}".strip()
+
+
+def citation_suffix_if_missing(answer: str, source_count: int) -> str:
+    if source_count <= 0 or re.search(r"\[Fuente\s+\d+\]", answer, flags=re.IGNORECASE):
+        return ""
+    return "\n\nFuentes: [Fuente 1]"
 
 
 def build_answer_prompt(
@@ -687,6 +1092,9 @@ def build_answer_prompt(
             f"Consulta normalizada para recuperar contexto: {retrieval_question}\n\n"
         )
     equivalence_note = build_equivalence_note(question)
+    context_prefix = ""
+    if equivalence_note:
+        context_prefix = f"Nota de normalizacion: {equivalence_note.strip()}\n\n"
     return (
         "Responde solo con base en el contexto proporcionado. "
         "Si la respuesta no aparece claramente en el contexto, dilo de forma explicita. "
@@ -696,10 +1104,13 @@ def build_answer_prompt(
         "No exijas coincidencia literal entre las palabras de la pregunta y las del contexto. "
         "Si el contexto contiene el termino equivalente o describe la misma regla, eso cuenta "
         "como evidencia explicita suficiente para responder. "
-        "Cita las fuentes al final usando el formato [Fuente N].\n\n"
+        "No digas que falta informacion solo porque el documento use un termino equivalente. "
+        "Termina siempre con una linea de fuentes usando exactamente el formato "
+        "Fuentes: [Fuente N].\n\n"
         f"{normalization_note}{equivalence_note}"
-        f"Contexto:\n\n{'\n\n'.join(context_blocks)}\n\n"
-        f"Pregunta: {question}"
+        f"Contexto:\n\n{context_prefix}{'\n\n'.join(context_blocks)}\n\n"
+        f"Pregunta original: {question}\n"
+        f"Pregunta normalizada: {retrieval_question or question}"
     )
 
 
@@ -721,8 +1132,9 @@ def build_equivalence_note(question: str) -> str:
         return ""
     joined = ", ".join(alternate_variants[:4])
     return (
-        f"Equivalencia terminologica para esta pregunta: "
-        f"'{normalized_target}' corresponde en el documento a terminos como {joined}.\n\n"
+        "Equivalencia terminologica obligatoria para esta pregunta: "
+        f"trata '{normalized_target}' y {joined} como el mismo concepto en el documento. "
+        f"Si el contexto habla de {joined}, responde la pregunta sobre '{normalized_target}'.\n\n"
     )
 
 
@@ -867,6 +1279,10 @@ def definition_window_for_variants(
             vicinity = lowered[max(0, phrase_position - 80): phrase_position + 180]
             score = 3.5
             if "means" in vicinity:
+                score += 2.0
+            if "required to pay a tax" in vicinity:
+                score += 4.0
+            if "exceeds the tax level" in vicinity:
                 score += 2.0
             if '"' in vicinity or "“" in vicinity or "”" in vicinity:
                 score += 1.0
@@ -1013,6 +1429,12 @@ def sanitize_definition_target(target: str) -> str:
         r"\s+in nba rules$",
         r"\s+in the nba rules$",
         r"\s+according to the nba playing rules$",
+        r"\s+de los equipos$",
+        r"\s+de equipos$",
+        r"\s+de un equipo$",
+        r"\s+de cada equipo$",
+        r"\s+para los equipos$",
+        r"\s+para un equipo$",
         r"\s+en la nba$",
         r"\s+en nba$",
         r"\s+seg[uú]n el cba$",

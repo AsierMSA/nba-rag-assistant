@@ -77,6 +77,20 @@ python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
 python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
 ```
 
+Si cambias el modelo de embeddings, reindexa con `--reset` y usa ese mismo
+modelo al consultar. Ejemplo con Gemini Embedding:
+
+```bash
+export GEMINI_API_KEY="tu_api_key"
+python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001 --batch-size 10 --request-delay 2
+python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --embedding-model google:gemini-embedding-001
+```
+
+Para la capa gratuita de Gemini conviene empezar conservador: `--batch-size 10`
+agrupa 10 fragmentos por peticion y `--request-delay 2` deja respirar la API
+entre lotes. Si aparece un 429, la ingesta espera y reintenta automaticamente;
+puedes suavizarla mas con `--request-delay 5 --retry-delay 60`.
+
 Hacer preguntas sobre la normativa cargada:
 
 ```bash
@@ -97,6 +111,32 @@ Ver solo el contexto recuperado, sin generar respuesta:
 ```bash
 python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 1 --context-only
 ```
+
+Abrir la UI web tipo chatbot:
+
+```bash
+python3 scripts/web_chat.py
+```
+
+Despues abre:
+
+```text
+http://127.0.0.1:8000
+```
+
+La interfaz permite consultar en modo respuesta, ver solo fuentes recuperadas,
+comparar reglas y CBA, cambiar `top-k`, seleccionar fuente y escoger modelos
+de chat y embeddings desde desplegables.
+
+## Optimizaciones recientes
+
+- La logica de recuperacion vive ahora en `retrieve_context`, compartida por CLI
+  y UI.
+- Las consultas reutilizan una cache del indice SQLite mientras el archivo no
+  cambie.
+- La ingesta solicita embeddings por lotes a Ollama usando `--batch-size`,
+  reduciendo llamadas HTTP frente a la version chunk a chunk.
+- La UI usa streaming local para mostrar la respuesta mientras se genera.
 
 ## Tests
 

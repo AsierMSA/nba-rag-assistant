@@ -1,0 +1,235 @@
+const chatLog = document.querySelector("#chatLog");
+const chatForm = document.querySelector("#chatForm");
+const questionInput = document.querySelector("#questionInput");
+const sendButton = document.querySelector("#sendButton");
+const clearButton = document.querySelector("#clearButton");
+const sourceRail = document.querySelector("#sourceRail");
+const statusLine = document.querySelector("#statusLine");
+const retrievalLine = document.querySelector("#retrievalLine");
+const indexStats = document.querySelector("#indexStats");
+const modeSelect = document.querySelector("#modeSelect");
+const sourceSelect = document.querySelector("#sourceSelect");
+const topKInput = document.querySelector("#topKInput");
+const chunkInput = document.querySelector("#chunkInput");
+const modelInput = document.querySelector("#modelInput");
+const embeddingInput = document.querySelector("#embeddingInput");
+
+function addMessage(role, text = "") {
+  const article = document.createElement("article");
+  article.className = `message ${role}`;
+  const body = document.createElement("div");
+  body.className = "message-body";
+  body.textContent = text;
+  article.appendChild(body);
+  chatLog.appendChild(article);
+  chatLog.scrollTop = chatLog.scrollHeight;
+  return body;
+}
+
+function setThinking(body, text = "Pensando") {
+  body.textContent = text;
+  body.classList.add("thinking");
+}
+
+function clearThinking(body) {
+  body.classList.remove("thinking");
+}
+
+function setBusy(isBusy) {
+  sendButton.disabled = isBusy;
+  questionInput.disabled = isBusy;
+  sendButton.querySelector("span:last-child").textContent = isBusy ? "Pensando" : "Enviar";
+}
+
+function renderSources(contexts = []) {
+  sourceRail.replaceChildren();
+  if (!contexts.length) {
+    return;
+  }
+  for (const context of contexts) {
+    const card = document.createElement("article");
+    card.className = "source-card";
+    const header = document.createElement("header");
+    const title = document.createElement("strong");
+    title.textContent = `[Fuente ${context.index}] ${context.source_file}`;
+    const pages = document.createElement("span");
+    pages.textContent = `p. ${context.page_start}-${context.page_end}`;
+    const preview = document.createElement("p");
+    preview.textContent = context.preview;
+    header.append(title, pages);
+    card.append(header, preview);
+    sourceRail.appendChild(card);
+  }
+}
+
+function renderStatus(data) {
+  const chunkCount = data.chunk_count ?? 0;
+  const documentCount = data.document_count ?? 0;
+  statusLine.textContent = `Indice: ${chunkCount} chunks`;
+  indexStats.replaceChildren();
+
+  const total = document.createElement("div");
+  total.className = "stat-line";
+  total.innerHTML = `<strong>${documentCount} docs</strong><span>${chunkCount} chunks</span>`;
+  indexStats.appendChild(total);
+
+  for (const source of data.sources ?? []) {
+    const row = document.createElement("div");
+    row.className = "source-chip";
+    const name = document.createElement("strong");
+    name.textContent = source.source_file;
+    const chunks = document.createElement("span");
+    const model = document.createElement("small");
+    chunks.textContent = `${source.chunks} chunks`;
+    model.textContent = source.embedding_model ?? "";
+    row.append(name, chunks, model);
+    indexStats.appendChild(row);
+  }
+}
+
+async function loadStatus() {
+  try {
+    const response = await fetch("/api/status");
+    renderStatus(await response.json());
+  } catch (error) {
+    statusLine.textContent = "Indice: no disponible";
+  }
+}
+
+function replaceSelectOptions(select, values, fallbackValue) {
+  const previous = select.value || fallbackValue;
+  const uniqueValues = [...new Set([fallbackValue, previous, ...values].filter(Boolean))];
+  select.replaceChildren();
+  for (const value of uniqueValues) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.appendChild(option);
+  }
+  select.value = uniqueValues.includes(previous) ? previous : fallbackValue;
+}
+
+async function loadModels() {
+  try {
+    const response = await fetch("/api/models");
+    const data = await response.json();
+    replaceSelectOptions(modelInput, data.chat_models ?? [], "qwen2.5:3b-instruct");
+    replaceSelectOptions(embeddingInput, data.embedding_models ?? [], "nomic-embed-text");
+  } catch (error) {
+    // Static fallback options in the HTML are enough when Ollama is offline.
+  }
+}
+
+function payloadFor(question) {
+  return {
+    question,
+    mode: modeSelect.value,
+    source: sourceSelect.value,
+    topK: Number(topKInput.value),
+    maxChunkChars: Number(chunkInput.value),
+    model: modelInput.value.trim(),
+    embeddingModel: embeddingInput.value.trim(),
+  };
+}
+
+function updateMeta(meta) {
+  const source = meta.source_preference || "auto";
+  retrievalLine.textContent = `${source} - ${meta.total_chunks} chunks`;
+  renderSources(meta.contexts);
+}
+
+async function ask(question) {
+  addMessage("user", question);
+  const assistantBody = addMessage("assistant", "");
+  setThinking(assistantBody);
+  sourceRail.replaceChildren();
+  setBusy(true);
+
+  try {
+    const response = await fetch("/api/ask-stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payloadFor(question)),
+    });
+    if (!response.body) {
+      throw new Error("Respuesta sin streaming.");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let answer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === "meta") {
+          updateMeta(event);
+          if (event.mode === "context") {
+            clearThinking(assistantBody);
+            assistantBody.textContent = "Fuentes recuperadas.";
+          } else if (!answer) {
+            setThinking(assistantBody);
+          }
+        } else if (event.type === "token") {
+          answer += event.token;
+          clearThinking(assistantBody);
+          assistantBody.textContent = answer;
+          chatLog.scrollTop = chatLog.scrollHeight;
+        } else if (event.type === "error") {
+          clearThinking(assistantBody);
+          assistantBody.parentElement.classList.add("error");
+          assistantBody.textContent = event.message;
+        }
+      }
+    }
+
+    if (!assistantBody.textContent.trim()) {
+      assistantBody.textContent = "Sin respuesta.";
+    }
+  } catch (error) {
+    assistantBody.parentElement.classList.add("error");
+    assistantBody.textContent = error.message;
+  } finally {
+    setBusy(false);
+    questionInput.focus();
+  }
+}
+
+chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = questionInput.value.trim();
+  if (!question) return;
+  questionInput.value = "";
+  ask(question);
+});
+
+questionInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    chatForm.requestSubmit();
+  }
+});
+
+clearButton.addEventListener("click", () => {
+  chatLog.replaceChildren();
+  sourceRail.replaceChildren();
+  retrievalLine.textContent = "Sesion local";
+  addMessage("assistant", "Listo.");
+});
+
+document.querySelectorAll("[data-prompt]").forEach((button) => {
+  button.addEventListener("click", () => {
+    questionInput.value = button.dataset.prompt;
+    chatForm.requestSubmit();
+  });
+});
+
+loadStatus();
+loadModels();

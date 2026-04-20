@@ -18,14 +18,8 @@ from rag_core import (  # noqa: E402
     RagError,
     answer_with_context,
     answer_with_context_stream,
-    build_retrieval_query,
-    chunks_too_similar,
     compress_chunk_for_question,
-    detect_source_preference,
-    embed_text,
-    fetch_all_chunks,
-    find_definition_context,
-    rank_chunks,
+    retrieve_context,
 )
 
 
@@ -69,7 +63,10 @@ def main() -> int:
     parser.add_argument(
         "--embedding-model",
         default=DEFAULT_EMBED_MODEL,
-        help=f"Modelo de Ollama para embeber la pregunta. Por defecto: {DEFAULT_EMBED_MODEL}",
+        help=(
+            "Modelo para embeber la pregunta. Usa el mismo modelo con el que "
+            f"indexaste. Por defecto: {DEFAULT_EMBED_MODEL}"
+        ),
     )
     parser.add_argument(
         "--context-only",
@@ -82,55 +79,22 @@ def main() -> int:
     if args.max_chunk_chars <= 0:
         parser.error("--max-chunk-chars debe ser mayor que cero")
 
-    chunks = fetch_all_chunks()
-    if not chunks:
-        print("No hay chunks indexados. Ejecuta primero: python3 scripts/ingest_docs.py")
-        return 1
-
-    source_preference = (
-        detect_source_preference(args.question)
-        if args.source == "auto"
-        else args.source
-    )
-    retrieval_question = build_retrieval_query(args.question, source_preference)
     try:
-        question_embedding = embed_text(retrieval_question, model=args.embedding_model)
+        result = retrieve_context(
+            question=args.question,
+            top_k=args.top_k,
+            source=args.source,
+            embedding_model=args.embedding_model,
+            max_chunk_chars=args.max_chunk_chars,
+        )
     except RagError as exc:
-        print(f"Error al generar el embedding de la pregunta: {exc}")
+        print(f"Error al recuperar contexto: {exc}")
         return 1
-    selected = rank_chunks(
-        question=retrieval_question,
-        question_embedding=question_embedding,
-        chunks=chunks,
-        top_k=args.top_k,
-        source_preference=source_preference,
-    )
-    definition_context = find_definition_context(
-        question=args.question,
-        source_preference=source_preference,
-        max_chars=max(args.max_chunk_chars * 2, 700),
-    )
-    if definition_context:
-        replaced = False
-        for index, chunk in enumerate(selected):
-            if chunks_too_similar(definition_context, chunk):
-                selected[index] = definition_context
-                replaced = True
-                break
-        if not replaced:
-            selected = [definition_context, *selected[: max(0, args.top_k - 1)]]
-
-    deduped_selected = []
-    for chunk in selected:
-        if any(chunks_too_similar(chunk, existing) for existing in deduped_selected):
-            continue
-        deduped_selected.append(chunk)
-    selected = deduped_selected[: args.top_k]
 
     print("Contexto recuperado:")
-    if source_preference:
-        print(f"(Fuente preferida: {source_preference})")
-    for index, chunk in enumerate(selected, start=1):
+    if result.source_preference:
+        print(f"(Fuente preferida: {result.source_preference})")
+    for index, chunk in enumerate(result.contexts, start=1):
         preview = build_preview(args.question, chunk.content)
         print(
             f"- [Fuente {index}] {chunk.source_file} paginas {chunk.page_start}-{chunk.page_end}: "
@@ -145,19 +109,19 @@ def main() -> int:
         if args.no_stream:
             answer = answer_with_context(
                 args.question,
-                contexts=selected,
+                contexts=result.contexts,
                 model=args.model,
                 max_chunk_chars=args.max_chunk_chars,
-                retrieval_question=retrieval_question,
+                retrieval_question=result.retrieval_question,
             )
             print(answer)
         else:
             for token in answer_with_context_stream(
                 args.question,
-                contexts=selected,
+                contexts=result.contexts,
                 model=args.model,
                 max_chunk_chars=args.max_chunk_chars,
-                retrieval_question=retrieval_question,
+                retrieval_question=result.retrieval_question,
             ):
                 print(token, end="", flush=True)
             print()
