@@ -30,7 +30,8 @@ nba-rag-assistant/
 - Python 3.10 o superior
 - Ollama ejecutandose en `http://127.0.0.1:11434`
 - Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct` y `llama3.1`
-- Modelo de embeddings local disponible, por ejemplo `nomic-embed-text`
+- `GEMINI_API_KEY` para usar embeddings de Google en free tier (recomendado)
+- Modelo de embeddings local disponible, por ejemplo `nomic-embed-text` (fallback)
 - `pdftotext` disponible en el sistema
 
 ## Uso
@@ -74,11 +75,15 @@ python3 scripts/ingest_docs.py --dry-run
 python3 scripts/ingest_docs.py --force
 python3 scripts/ingest_docs.py --reset
 python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
+python3 scripts/ingest_docs.py --embedding-model google:auto-free
 python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
 ```
 
-Si cambias el modelo de embeddings, reindexa con `--reset` y usa ese mismo
-modelo al consultar. Ejemplo con Gemini Embedding:
+Por defecto el proyecto usa `google:auto-free`, que intenta el embedding de
+Gemini mas avanzado disponible en free tier y, si no se puede, hace fallback
+al embedding local (`nomic-embed-text`). Si cambias el modelo de embeddings,
+reindexa con `--reset` y usa ese mismo modelo al consultar. Ejemplo fijando
+Gemini manualmente:
 
 ```bash
 export GEMINI_API_KEY="tu_api_key"

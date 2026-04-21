@@ -6,12 +6,42 @@
   --paper: #f7f8fa;
   --panel: #ffffff;
   --panel-strong: #eef3f7;
+  --field: #ffffff;
+  --chat-bg: #f3f6f8;
+  --source-bg: #eef3f7;
+  --assistant-bg: #ffffff;
+  --user-bg: #fff0ec;
   --accent: #c9362b;
   --accent-strong: #9f261e;
   --teal: #187b82;
+  --teal-soft: rgba(24, 123, 130, 0.12);
   --gold: #c58a16;
   --focus: #1b65b9;
   --shadow: 0 14px 40px rgba(23, 32, 42, 0.12);
+  --shadow-soft: 0 8px 24px rgba(23, 32, 42, 0.08);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #eef4f8;
+  --muted: #aebbc7;
+  --line: #263746;
+  --paper: #0e151c;
+  --panel: #131d26;
+  --panel-strong: #1b2a36;
+  --field: #101922;
+  --chat-bg: #0b1118;
+  --source-bg: #101923;
+  --assistant-bg: #16222d;
+  --user-bg: #2a1a18;
+  --accent: #e15245;
+  --accent-strong: #ff6a5c;
+  --teal: #4ab7bd;
+  --teal-soft: rgba(74, 183, 189, 0.16);
+  --gold: #efb64e;
+  --focus: #77b7ff;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+  --shadow-soft: 0 10px 24px rgba(0, 0, 0, 0.24);
 }
 
 * {
@@ -25,7 +55,9 @@ body {
 
 body {
   margin: 0;
-  background: var(--paper);
+  background:
+    radial-gradient(circle at top right, rgba(24, 123, 130, 0.12), transparent 30vw),
+    var(--paper);
   color: var(--ink);
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 15px;
@@ -45,7 +77,7 @@ button {
 
 .app-shell {
   display: grid;
-  grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
+  grid-template-columns: minmax(285px, 350px) minmax(0, 1fr);
   height: 100vh;
   min-height: 640px;
 }
@@ -55,16 +87,19 @@ button {
   flex-direction: column;
   gap: 18px;
   border-right: 1px solid var(--line);
-  background: var(--panel);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--panel-strong) 42%, transparent), transparent 220px),
+    var(--panel);
   padding: 22px;
   overflow: auto;
 }
 
 .brand-block {
   display: grid;
-  grid-template-columns: 72px 1fr;
+  grid-template-columns: 86px 1fr;
   gap: 14px;
   align-items: center;
+  padding-bottom: 4px;
 }
 
 .brand-block h1,
@@ -75,7 +110,8 @@ button {
 }
 
 .brand-block h1 {
-  font-size: 28px;
+  font-size: 34px;
+  letter-spacing: 0;
 }
 
 .brand-block p,
@@ -84,50 +120,16 @@ button {
   color: var(--muted);
 }
 
-.court-mark {
-  position: relative;
-  width: 72px;
-  height: 72px;
-  overflow: hidden;
+.brand-logo {
+  width: 86px;
+  height: 86px;
+  display: block;
   border: 2px solid var(--ink);
   border-radius: 8px;
-  background:
-    linear-gradient(90deg, transparent 48%, var(--ink) 48% 52%, transparent 52%),
-    linear-gradient(180deg, #ffffff 0 50%, #edf5f5 50% 100%);
-}
-
-.court-mark::before,
-.court-mark::after,
-.court-mark span {
-  content: "";
-  position: absolute;
-  border: 2px solid var(--ink);
-}
-
-.court-mark::before {
-  left: 12px;
-  right: 12px;
-  top: -20px;
-  height: 42px;
-  border-radius: 0 0 40px 40px;
-}
-
-.court-mark::after {
-  left: 22px;
-  top: 26px;
-  width: 26px;
-  height: 18px;
-  border-radius: 0 0 18px 18px;
-  border-top: 0;
-}
-
-.court-mark span {
-  left: 31px;
-  top: 20px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent);
+  background: #ffffff;
+  object-fit: contain;
+  padding: 7px;
+  box-shadow: var(--shadow-soft);
 }
 
 .control-group,
@@ -157,7 +159,7 @@ textarea {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--field);
   color: var(--ink);
   outline: none;
 }
@@ -197,6 +199,7 @@ button:focus-visible {
   border-radius: 8px;
   background: var(--panel-strong);
   color: var(--ink);
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 
 .quick-actions button {
@@ -209,6 +212,7 @@ button:focus-visible {
 .quick-actions button:hover,
 .icon-button:hover {
   border-color: var(--teal);
+  transform: translateY(-1px);
 }
 
 .index-panel {
@@ -228,8 +232,9 @@ button:focus-visible {
   gap: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--field);
   padding: 10px;
+  box-shadow: var(--shadow-soft);
 }
 
 .stat-line span,
@@ -265,12 +270,19 @@ button:focus-visible {
   justify-content: space-between;
   gap: 16px;
   border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.92);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
   padding: 18px 22px;
+  backdrop-filter: blur(12px);
 }
 
 .chat-topbar h2 {
   font-size: 20px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .icon-button {
@@ -280,12 +292,53 @@ button:focus-visible {
   font-weight: 800;
 }
 
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-strong);
+  color: var(--ink);
+  padding: 0 10px;
+  font-weight: 800;
+}
+
+.theme-toggle-track {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+}
+
+.theme-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 180ms ease, background 180ms ease;
+}
+
+:root[data-theme="dark"] .theme-toggle-thumb {
+  transform: translateX(18px);
+  background: var(--gold);
+}
+
 .chat-log {
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow: auto;
-  padding: 24px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--teal-soft) 72%, transparent), transparent 260px),
+    var(--chat-bg);
+  padding: 28px 24px;
 }
 
 .message {
@@ -301,20 +354,20 @@ button:focus-visible {
   max-width: min(760px, 82%);
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--assistant-bg);
   box-shadow: var(--shadow);
-  padding: 13px 15px;
+  padding: 14px 16px;
   line-height: 1.55;
   white-space: pre-wrap;
 }
 
 .message.user .message-body {
   border-color: rgba(201, 54, 43, 0.26);
-  background: #fff3f1;
+  background: var(--user-bg);
 }
 
 .message.assistant .message-body {
-  border-left: 4px solid var(--teal);
+  border-left: 5px solid var(--teal);
 }
 
 .message-body.thinking {
@@ -355,7 +408,7 @@ button:focus-visible {
   gap: 12px;
   overflow-x: auto;
   border-top: 1px solid var(--line);
-  background: #f1f5f8;
+  background: var(--source-bg);
   padding: 14px 18px;
 }
 
@@ -363,8 +416,9 @@ button:focus-visible {
   flex: 0 0 min(360px, 82vw);
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--panel);
   padding: 12px;
+  box-shadow: var(--shadow-soft);
 }
 
 .source-card header {
@@ -403,8 +457,9 @@ button:focus-visible {
   grid-template-columns: minmax(0, 1fr) 112px;
   gap: 12px;
   border-top: 1px solid var(--line);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   padding: 16px 18px;
+  backdrop-filter: blur(12px);
 }
 
 .composer button {
@@ -419,10 +474,12 @@ button:focus-visible {
   background: var(--accent);
   color: #ffffff;
   font-weight: 800;
+  transition: background 160ms ease, transform 160ms ease;
 }
 
 .composer button:hover {
   background: var(--accent-strong);
+  transform: translateY(-1px);
 }
 
 .composer button:disabled {

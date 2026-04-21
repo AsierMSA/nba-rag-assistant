@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import quote
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -24,7 +25,8 @@ DB_PATH = DATA_DIR / "rag_index.db"
 OLLAMA_HOST = "http://127.0.0.1:11434"
 OLLAMA_BIN = Path("/home/asier/.local/bin/ollama")
 OLLAMA_LOG = Path("/home/asier/.local/share/ollama/serve.log")
-DEFAULT_EMBED_MODEL = "nomic-embed-text"
+DEFAULT_LOCAL_EMBED_MODEL = "nomic-embed-text"
+DEFAULT_EMBED_MODEL = "google:auto-free"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"
 SUGGESTED_CHAT_MODELS = (
     DEFAULT_CHAT_MODEL,
@@ -32,9 +34,10 @@ SUGGESTED_CHAT_MODELS = (
 )
 SUGGESTED_EMBED_MODELS = (
     DEFAULT_EMBED_MODEL,
+    "google:gemini-embedding-001",
+    DEFAULT_LOCAL_EMBED_MODEL,
     "mxbai-embed-large",
     "snowflake-arctic-embed",
-    "google:gemini-embedding-001",
 )
 DEFAULT_CHUNK_SIZE = 1200
 DEFAULT_CHUNK_OVERLAP = 500
@@ -42,7 +45,17 @@ DEFAULT_INGEST_BATCH_SIZE = 25
 DEFAULT_NUM_THREADS = min(max((os.cpu_count() or 8) - 2, 4), 12)
 INDEX_VERSION = 3
 GOOGLE_EMBED_PREFIX = "google:"
-GOOGLE_EMBEDDING_MODELS = {"gemini-embedding-001"}
+GOOGLE_FREE_TIER_EMBEDDING_PRIORITY = (
+    "gemini-embedding-001",
+)
+GOOGLE_EMBEDDING_MODELS = set(GOOGLE_FREE_TIER_EMBEDDING_PRIORITY)
+AUTO_EMBEDDING_MODEL_ALIASES = {
+    "auto",
+    "google:auto",
+    "google:auto-free",
+    "google:auto-free-tier",
+    "google:sota-free",
+}
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 FAST_GENERATION_OPTIONS = {
     "temperature": 0.1,
@@ -72,7 +85,7 @@ class DocumentState:
     file_size: int
     modified_time: int
     index_version: int
-    embedding_model: str = DEFAULT_EMBED_MODEL
+    embedding_model: str = DEFAULT_LOCAL_EMBED_MODEL
     chunk_size: int = DEFAULT_CHUNK_SIZE
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
 
@@ -258,6 +271,105 @@ def ollama_model_names(timeout: float = 1.5) -> list[str]:
     return names
 
 
+def is_auto_embedding_model(model: str) -> bool:
+    return model.strip().lower() in AUTO_EMBEDDING_MODEL_ALIASES
+
+
+@lru_cache(maxsize=8)
+def google_embedding_models_for_key(api_key: str) -> tuple[str, ...]:
+    page_token = ""
+    discovered: set[str] = set()
+
+    while True:
+        page_token_param = f"&pageToken={quote(page_token, safe='')}" if page_token else ""
+        request = Request(
+            f"{GEMINI_API_BASE}/models?pageSize=1000{page_token_param}",
+            headers={"x-goog-api-key": api_key},
+            method="GET",
+        )
+        try:
+            with urlopen(request) as response:
+                data = json.load(response)
+        except Exception:
+            return tuple()
+
+        for model in data.get("models", []):
+            if not isinstance(model, dict):
+                continue
+            methods = model.get("supportedGenerationMethods")
+            if not isinstance(methods, list):
+                continue
+            if "batchEmbedContents" not in methods and "embedContent" not in methods:
+                continue
+            name = model.get("name")
+            if not isinstance(name, str):
+                continue
+            discovered.add(normalize_google_embedding_model(name))
+
+        next_page = data.get("nextPageToken")
+        if not isinstance(next_page, str) or not next_page.strip():
+            break
+        page_token = next_page.strip()
+
+    return tuple(sorted(discovered))
+
+
+def preferred_google_free_embedding_model() -> str | None:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    discovered = set(google_embedding_models_for_key(api_key))
+    for model in GOOGLE_FREE_TIER_EMBEDDING_PRIORITY:
+        if not discovered or model in discovered:
+            return model
+
+    discovered_embedding_models = sorted(
+        model for model in discovered if "embedding" in model
+    )
+    if discovered_embedding_models:
+        return discovered_embedding_models[-1]
+    return None
+
+
+def best_available_embedding_model() -> str:
+    google_model = preferred_google_free_embedding_model()
+    if google_model:
+        return f"{GOOGLE_EMBED_PREFIX}{google_model}"
+    return DEFAULT_LOCAL_EMBED_MODEL
+
+
+def indexed_embedding_model(db_path: Path = DB_PATH) -> str | None:
+    states = fetch_document_states(db_path)
+    if not states:
+        return None
+    indexed_models = {
+        normalize_model_identity(state.embedding_model)
+        for state in states.values()
+        if state.embedding_model.strip()
+    }
+    if len(indexed_models) == 1:
+        return next(iter(indexed_models))
+    return None
+
+
+def resolve_embedding_model(
+    model: str,
+    db_path: Path = DB_PATH,
+    prefer_indexed: bool = False,
+) -> str:
+    normalized = model.strip() or DEFAULT_EMBED_MODEL
+    if is_auto_embedding_model(normalized):
+        if prefer_indexed:
+            indexed_model = indexed_embedding_model(db_path)
+            if indexed_model:
+                return indexed_model
+        return best_available_embedding_model()
+    if is_google_embedding_model(normalized):
+        return f"{GOOGLE_EMBED_PREFIX}{normalize_google_embedding_model(normalized)}"
+    return normalized.removesuffix(":latest")
+
+
 def model_catalog() -> dict:
     installed = ollama_model_names()
     installed_embeddings = [
@@ -341,7 +453,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
         }
         document_columns = {
             "index_version": "INTEGER NOT NULL DEFAULT 1",
-            "embedding_model": f"TEXT NOT NULL DEFAULT '{DEFAULT_EMBED_MODEL}'",
+            "embedding_model": f"TEXT NOT NULL DEFAULT '{DEFAULT_LOCAL_EMBED_MODEL}'",
             "chunk_size": f"INTEGER NOT NULL DEFAULT {DEFAULT_CHUNK_SIZE}",
             "chunk_overlap": f"INTEGER NOT NULL DEFAULT {DEFAULT_CHUNK_OVERLAP}",
         }
@@ -528,7 +640,7 @@ def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
         }
         optional_columns = {
             "index_version": "1",
-            "embedding_model": f"'{DEFAULT_EMBED_MODEL}'",
+            "embedding_model": f"'{DEFAULT_LOCAL_EMBED_MODEL}'",
             "chunk_size": str(DEFAULT_CHUNK_SIZE),
             "chunk_overlap": str(DEFAULT_CHUNK_OVERLAP),
         }
@@ -782,7 +894,7 @@ def ollama_request(path: str, payload: dict) -> dict:
             raise RagError(
                 "Ollama no encuentra el modelo solicitado. "
                 "Si falta el modelo de embeddings, ejecuta: "
-                f"ollama pull {DEFAULT_EMBED_MODEL}"
+                f"ollama pull {DEFAULT_LOCAL_EMBED_MODEL}"
             ) from exc
         raise RagError(f"Error HTTP de Ollama: {exc.code} {exc.reason}") from exc
     except URLError as exc:
@@ -822,11 +934,12 @@ def embed_texts(
 ) -> list[list[float]]:
     if not texts:
         return []
-    if is_google_embedding_model(model):
-        return google_embed_texts(texts, model=model, task_type=task_type)
+    resolved_model = resolve_embedding_model(model)
+    if is_google_embedding_model(resolved_model):
+        return google_embed_texts(texts, model=resolved_model, task_type=task_type)
 
     input_value: str | list[str] = texts[0] if len(texts) == 1 else texts
-    data = ollama_request("/api/embed", {"model": model, "input": input_value})
+    data = ollama_request("/api/embed", {"model": resolved_model, "input": input_value})
     embeddings = data.get("embeddings", [])
     if not embeddings and "embedding" in data:
         embeddings = [data["embedding"]]
@@ -849,7 +962,12 @@ def embed_text(
 
 
 def is_google_embedding_model(model: str) -> bool:
-    normalized = normalize_google_embedding_model(model)
+    candidate = model.strip()
+    if not candidate or is_auto_embedding_model(candidate):
+        return False
+    if candidate.startswith(GOOGLE_EMBED_PREFIX) or candidate.startswith("models/"):
+        return True
+    normalized = normalize_google_embedding_model(candidate)
     return normalized in GOOGLE_EMBEDDING_MODELS
 
 
@@ -941,13 +1059,18 @@ def retrieve_context(
     chunks = fetch_query_chunks(db_path) if use_cache else fetch_all_chunks(db_path)
     if not chunks:
         raise RagError("No hay chunks indexados. Ejecuta primero scripts/ingest_docs.py.")
-    ensure_embedding_model_matches_index(embedding_model, db_path)
+    resolved_embedding_model = resolve_embedding_model(
+        embedding_model,
+        db_path=db_path,
+        prefer_indexed=True,
+    )
+    ensure_embedding_model_matches_index(resolved_embedding_model, db_path)
 
     source_preference = detect_source_preference(question) if source == "auto" else source
     retrieval_question = build_retrieval_query(question, source_preference)
     question_embedding = embed_text(
         retrieval_question,
-        model=embedding_model,
+        model=resolved_embedding_model,
         task_type="RETRIEVAL_QUERY",
     )
     selected = rank_chunks(
@@ -992,7 +1115,13 @@ def ensure_embedding_model_matches_index(
         normalize_model_identity(state.embedding_model)
         for state in states.values()
     }
-    selected_model = normalize_model_identity(embedding_model)
+    selected_model = normalize_model_identity(
+        resolve_embedding_model(
+            embedding_model,
+            db_path=db_path,
+            prefer_indexed=True,
+        )
+    )
     if indexed_models == {selected_model}:
         return
 
@@ -1007,6 +1136,8 @@ def ensure_embedding_model_matches_index(
 
 def normalize_model_identity(model: str) -> str:
     normalized = model.strip()
+    if is_auto_embedding_model(normalized):
+        return normalized.lower()
     if is_google_embedding_model(normalized):
         return f"{GOOGLE_EMBED_PREFIX}{normalize_google_embedding_model(normalized)}"
     return normalized.removesuffix(":latest")
@@ -1413,6 +1544,22 @@ def extract_definition_target(question: str) -> str | None:
             target = sanitize_definition_target(match.group(1))
             if target:
                 return target
+
+    # Fallback for free-form prompts like:
+    # "Que dice el CBA sobre el salary cap?"
+    explicit_terms: set[str] = set(CBA_DEFINITION_ALIASES) | set(RULES_DEFINITION_ALIASES)
+    for aliases in CBA_DEFINITION_ALIASES.values():
+        explicit_terms.update(alias.lower() for alias in aliases)
+    for aliases in RULES_DEFINITION_ALIASES.values():
+        explicit_terms.update(alias.lower() for alias in aliases)
+
+    matched_terms = [
+        term for term in explicit_terms
+        if term and term in lowered
+    ]
+    if matched_terms:
+        best = max(matched_terms, key=len)
+        return sanitize_definition_target(best)
     return None
 
 

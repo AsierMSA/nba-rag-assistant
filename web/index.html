@@ -10,11 +10,13 @@
     <main class="app-shell">
       <aside class="side-panel" aria-label="Panel de control">
         <div class="brand-block">
-          <div class="court-mark" aria-hidden="true">
-            <span></span>
-          </div>
+          <img
+            class="brand-logo"
+            src="/static/nba-logo-on-transparent-background-free-vector.jpg"
+            alt="NBA"
+          >
           <div>
-            <h1>NBA RAG</h1>
+            <h1>RAG</h1>
             <p id="statusLine">Indice: cargando</p>
           </div>
         </div>
@@ -58,10 +60,11 @@
         <div class="control-group">
           <label for="embeddingInput">Embeddings</label>
           <select id="embeddingInput">
+            <option value="google:auto-free">google:auto-free</option>
+            <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
             <option value="nomic-embed-text">nomic-embed-text</option>
             <option value="mxbai-embed-large">mxbai-embed-large</option>
             <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
-            <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
           </select>
         </div>
 
@@ -83,7 +86,22 @@
             <h2>Chatbot normativo NBA</h2>
             <p id="retrievalLine">Sesion local</p>
           </div>
-          <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">x</button>
+          <div class="topbar-actions">
+            <button
+              id="themeToggle"
+              class="theme-toggle"
+              type="button"
+              aria-label="Activar modo noche"
+              aria-pressed="false"
+              title="Modo noche"
+            >
+              <span class="theme-toggle-track" aria-hidden="true">
+                <span class="theme-toggle-thumb"></span>
+              </span>
+              <span class="theme-toggle-label">Noche</span>
+            </button>
+            <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">x</button>
+          </div>
         </header>
 
         <div id="chatLog" class="chat-log" aria-live="polite">

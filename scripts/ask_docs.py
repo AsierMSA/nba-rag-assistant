@@ -65,7 +65,8 @@ def main() -> int:
         default=DEFAULT_EMBED_MODEL,
         help=(
             "Modelo para embeber la pregunta. Usa el mismo modelo con el que "
-            f"indexaste. Por defecto: {DEFAULT_EMBED_MODEL}"
+            "indexaste. "
+            f"Por defecto: {DEFAULT_EMBED_MODEL} (si hay indice, reutiliza su modelo)."
         ),
     )
     parser.add_argument(

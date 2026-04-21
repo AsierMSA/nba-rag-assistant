@@ -31,8 +31,10 @@ from rag_core import (  # noqa: E402
     fetch_document_states,
     init_db,
     is_google_embedding_model,
+    normalize_model_identity,
     pdf_to_pages,
     replace_document_chunks,
+    resolve_embedding_model,
 )
 
 
@@ -79,7 +81,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--embedding-model",
         default=DEFAULT_EMBED_MODEL,
-        help=f"Modelo de embeddings. Por defecto: {DEFAULT_EMBED_MODEL}",
+        help=(
+            "Modelo de embeddings. "
+            f"Por defecto: {DEFAULT_EMBED_MODEL} (auto Gemini free-tier con fallback local)."
+        ),
     )
     parser.add_argument(
         "--chunk-size",
@@ -218,6 +223,16 @@ def state_change_reason(
 
 def main() -> int:
     args = parse_args()
+    requested_embedding_model = args.embedding_model
+    args.embedding_model = resolve_embedding_model(args.embedding_model)
+    if (
+        normalize_model_identity(requested_embedding_model)
+        != normalize_model_identity(args.embedding_model)
+    ):
+        print(
+            "Modelo de embeddings resuelto: "
+            f"{requested_embedding_model} -> {args.embedding_model}"
+        )
     request_delay = effective_request_delay(args)
     pdf_files = sorted(DOCS_DIR.glob("*.pdf"))
     if not pdf_files:

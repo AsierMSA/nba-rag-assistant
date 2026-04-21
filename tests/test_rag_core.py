@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 import tempfile
@@ -16,16 +17,19 @@ from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
     DEFAULT_EMBED_MODEL,
+    DEFAULT_LOCAL_EMBED_MODEL,
     ChunkRecord,
     DocumentState,
     build_retrieval_query,
     chunk_pages,
     detect_source_preference,
+    extract_definition_target,
     fetch_all_chunks,
     fetch_document_states,
     init_db,
     rank_chunks,
     replace_document_chunks,
+    resolve_embedding_model,
 )
 
 
@@ -74,6 +78,10 @@ class RagCoreTests(unittest.TestCase):
             "cba",
         )
         self.assertIn("salary cap", salary_query)
+
+    def test_extract_definition_target_from_free_form_question(self) -> None:
+        target = extract_definition_target("Que dice el CBA sobre el salary cap?")
+        self.assertEqual(target, "salary cap")
 
     def test_rank_chunks_respects_source_preference(self) -> None:
         chunks = [
@@ -127,9 +135,43 @@ class RagCoreTests(unittest.TestCase):
 
             states = fetch_document_states(db_path)
 
-        self.assertEqual(states["legacy.pdf"].embedding_model, DEFAULT_EMBED_MODEL)
+        self.assertEqual(states["legacy.pdf"].embedding_model, DEFAULT_LOCAL_EMBED_MODEL)
         self.assertEqual(states["legacy.pdf"].chunk_size, DEFAULT_CHUNK_SIZE)
         self.assertEqual(states["legacy.pdf"].chunk_overlap, DEFAULT_CHUNK_OVERLAP)
+
+    def test_resolve_embedding_model_uses_index_when_auto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="doc.pdf",
+                file_size=10,
+                modified_time=20,
+                index_version=3,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            replace_document_chunks(state, [], db_path)
+            resolved = resolve_embedding_model(
+                "google:auto-free",
+                db_path=db_path,
+                prefer_indexed=True,
+            )
+
+        self.assertEqual(resolved, "test-embed")
+
+    def test_resolve_embedding_model_auto_falls_back_to_local_without_api_key(self) -> None:
+        previous = os.environ.pop("GEMINI_API_KEY", None)
+        rag_core.google_embedding_models_for_key.cache_clear()
+        try:
+            resolved = resolve_embedding_model("google:auto-free")
+        finally:
+            if previous is not None:
+                os.environ["GEMINI_API_KEY"] = previous
+            rag_core.google_embedding_models_for_key.cache_clear()
+
+        self.assertEqual(resolved, DEFAULT_LOCAL_EMBED_MODEL)
 
     def test_replace_document_chunks_updates_state_and_records_atomically(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

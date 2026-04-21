@@ -13,6 +13,25 @@ const topKInput = document.querySelector("#topKInput");
 const chunkInput = document.querySelector("#chunkInput");
 const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
+const themeToggle = document.querySelector("#themeToggle");
+
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.dataset.theme = theme;
+  themeToggle.setAttribute("aria-pressed", String(isDark));
+  themeToggle.setAttribute(
+    "aria-label",
+    isDark ? "Activar modo claro" : "Activar modo noche",
+  );
+}
+
+function initialTheme() {
+  const saved = localStorage.getItem("rag-theme");
+  if (saved === "dark" || saved === "light") {
+    return saved;
+  }
+  return "light";
+}
 
 function addMessage(role, text = "") {
   const article = document.createElement("article");
@@ -114,7 +133,7 @@ async function loadModels() {
     const response = await fetch("/api/models");
     const data = await response.json();
     replaceSelectOptions(modelInput, data.chat_models ?? [], "qwen2.5:3b-instruct");
-    replaceSelectOptions(embeddingInput, data.embedding_models ?? [], "nomic-embed-text");
+    replaceSelectOptions(embeddingInput, data.embedding_models ?? [], "google:auto-free");
   } catch (error) {
     // Static fallback options in the HTML are enough when Ollama is offline.
   }
@@ -224,6 +243,12 @@ clearButton.addEventListener("click", () => {
   addMessage("assistant", "Listo.");
 });
 
+themeToggle.addEventListener("click", () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("rag-theme", nextTheme);
+  applyTheme(nextTheme);
+});
+
 document.querySelectorAll("[data-prompt]").forEach((button) => {
   button.addEventListener("click", () => {
     questionInput.value = button.dataset.prompt;
@@ -231,5 +256,6 @@ document.querySelectorAll("[data-prompt]").forEach((button) => {
   });
 });
 
+applyTheme(initialTheme());
 loadStatus();
 loadModels();
