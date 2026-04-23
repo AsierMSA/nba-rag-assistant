@@ -96,7 +96,7 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 FAST_GENERATION_OPTIONS = {
     "temperature": 0.1,
     "num_ctx": 2048,
-    "num_predict": 160,
+    "num_predict": 512,
     "num_thread": DEFAULT_NUM_THREADS,
 }
 
@@ -599,6 +599,8 @@ RETRIEVAL_TERM_ALIASES = {
         "regular season",
         "playoffs",
     ],
+    "triple": ["three point field goal", "three-point", "three point"],
+    "tres puntos": ["three point field goal", "three-point", "three point"],
 }
 
 DOMAIN_GLOSSARY = {
@@ -612,6 +614,15 @@ DOMAIN_GLOSSARY = {
         "National Basketball Association es el nombre completo de la NBA, la "
         "liga profesional mas importante de baloncesto masculino en Estados "
         "Unidos y Canada."
+    ),
+    "triple": (
+        "Un triple o three-point field goal es un tiro de campo convertido desde más allá "
+        "de la línea de tres puntos. Su valor básico es de 3 puntos. Sin embargo, en una misma jugada, "
+        "un equipo puede conseguir un máximo de 4 puntos si el jugador recibe una falta mientras anota el triple y luego convierte el tiro libre adicional."
+    ),
+    "three-point field goal": (
+        "A three-point field goal vale 3 puntos. Si hay falta en el lanzamiento y entra, "
+        "se puede lograr una jugada de 4 puntos."
     ),
     "cba": (
         "CBA significa Collective Bargaining Agreement. Es el convenio colectivo "
@@ -2085,8 +2096,9 @@ def retrieve_context(
         )
         ensure_embedding_model_matches_index(resolved_embedding_model, db_path)
 
+    vector_search_question = translate_to_english_for_retrieval(retrieval_question)
     question_embedding = embed_text(
-        retrieval_question,
+        vector_search_question,
         model=resolved_embedding_model,
         task_type="RETRIEVAL_QUERY",
     )
@@ -2281,6 +2293,13 @@ def build_answer_prompt(
     if equivalence_note:
         context_prefix = f"Nota de normalizacion: {equivalence_note.strip()}\n\n"
     return (
+        "Eres un experto árbitro de la NBA y analista de datos. Vas a responder preguntas basándote SOLO en el contexto proporcionado (que está en inglés). "
+        "Debes responder siempre en un español natural y usar la terminología oficial de baloncesto en España "
+        "(ej: 'free throw' es 'tiro libre', 'traveling' es 'pasos', 'salary cap' es 'límite salarial'). "
+        "Usa el sentido común baloncestístico para interpretar las reglas (ej: un triple vale 3 puntos por defecto, aunque el máximo en la jugada sean 4 por una falta). "
+        "Si el contexto contiene información de diferentes reglas, separa tu respuesta indicando a qué situación específica se aplica cada una. "
+        "Adapta la longitud de tu respuesta a la pregunta: si es directa (ej. un número o regla concreta), responde de forma muy breve y al grano. Si se pide una comparación o explicación detallada, puedes extenderte más. En cualquier caso, no repitas la misma idea varias veces ni alucines información. "
+        "Formatea tu respuesta utilizando Markdown (.md) para que sea estructurada y fácil de leer (usa negritas, listas o viñetas según convenga). "
         "Responde solo con base en el contexto proporcionado. "
         "Si la respuesta no aparece claramente en el contexto documental recuperado, dilo de forma explicita, "
         "pero aprovecha el glosario si aparece como contexto base. "
@@ -2313,6 +2332,27 @@ def looks_like_spanish(text: str) -> bool:
     lowered = text.lower()
     markers = ("¿", "qué", "que ", "cuál", "regla", "pasos", "falta", "salario")
     return any(marker in lowered for marker in markers)
+
+
+def translate_to_english_for_retrieval(text: str, model: str = DEFAULT_CHAT_MODEL) -> str:
+    if not looks_like_spanish(text):
+        return text
+    prompt = (
+        "Translate the following basketball-related text to English. "
+        "Return ONLY the English translation, without any explanations, quotes, or additional text. "
+        f"Text to translate: {text}"
+    )
+    try:
+        data = ollama_request(
+            "/api/generate",
+            {"model": model, "prompt": prompt, "stream": False, "options": FAST_GENERATION_OPTIONS},
+        )
+        translated = data.get("response", "").strip()
+        if translated:
+            return translated
+    except Exception:
+        pass
+    return text
 
 
 def build_equivalence_note(question: str) -> str:

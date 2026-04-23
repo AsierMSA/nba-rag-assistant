@@ -38,8 +38,12 @@ function addMessage(role, text = "") {
   const article = document.createElement("article");
   article.className = `message ${role}`;
   const body = document.createElement("div");
-  body.className = "message-body";
-  body.textContent = text;
+  body.className = "message-body markdown-body";
+  if (role === "assistant" && typeof marked !== "undefined") {
+    body.innerHTML = marked.parse(text);
+  } else {
+    body.textContent = text;
+  }
   article.appendChild(body);
   chatLog.appendChild(article);
   chatLog.scrollTop = chatLog.scrollHeight;
@@ -63,8 +67,15 @@ function setBusy(isBusy) {
 
 function renderSources(contexts = []) {
   sourceRail.replaceChildren();
+  const sourceContainer = document.getElementById("sourceContainer");
+  const sourceCount = document.getElementById("sourceCount");
   if (!contexts.length) {
+    if (sourceContainer) sourceContainer.style.display = "none";
     return;
+  }
+  if (sourceContainer) {
+    sourceContainer.style.display = "block";
+    if (sourceCount) sourceCount.textContent = contexts.length;
   }
   for (const context of contexts) {
     const card = document.createElement("article");
@@ -179,6 +190,8 @@ async function ask(question) {
   const assistantBody = addMessage("assistant", "");
   setThinking(assistantBody);
   sourceRail.replaceChildren();
+  const sourceContainer = document.getElementById("sourceContainer");
+  if (sourceContainer) sourceContainer.style.display = "none";
   setBusy(true);
 
   try {
@@ -217,7 +230,11 @@ async function ask(question) {
         } else if (event.type === "token") {
           answer += event.token;
           clearThinking(assistantBody);
-          assistantBody.textContent = answer;
+          if (typeof marked !== "undefined") {
+            assistantBody.innerHTML = marked.parse(answer);
+          } else {
+            assistantBody.textContent = answer;
+          }
           chatLog.scrollTop = chatLog.scrollHeight;
         } else if (event.type === "error") {
           clearThinking(assistantBody);
@@ -256,6 +273,8 @@ questionInput.addEventListener("keydown", (event) => {
 clearButton.addEventListener("click", () => {
   chatLog.replaceChildren();
   sourceRail.replaceChildren();
+  const sourceContainer = document.getElementById("sourceContainer");
+  if (sourceContainer) sourceContainer.style.display = "none";
   retrievalLine.textContent = "Sesion local";
   addMessage("assistant", "Listo.");
 });

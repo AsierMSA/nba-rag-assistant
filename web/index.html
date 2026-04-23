@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>NBA RAG Chat</title>
     <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   </head>
   <body>
     <main class="app-shell">
@@ -118,7 +119,10 @@
           </article>
         </div>
 
-        <div id="sourceRail" class="source-rail" aria-label="Fuentes recuperadas"></div>
+        <details id="sourceContainer" class="source-container" style="display: none;">
+          <summary>Ver fuentes recuperadas (<span id="sourceCount">0</span>)</summary>
+          <div id="sourceRail" class="source-rail" aria-label="Fuentes recuperadas"></div>
+        </details>
 
         <form id="chatForm" class="composer">
           <textarea id="questionInput" rows="2" placeholder="Pregunta sobre normativa NBA..." required></textarea>
