@@ -144,6 +144,21 @@ button {
   align-items: center;
 }
 
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: var(--ink);
+  text-transform: none;
+}
+
+.check-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+}
+
 label,
 .index-panel h2 {
   color: var(--muted);

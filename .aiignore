@@ -1,0 +1,5 @@
+.env
+.env.*
+data/*.db
+data/*.sqlite
+data/*.sqlite3

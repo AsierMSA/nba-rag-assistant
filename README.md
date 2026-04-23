@@ -31,10 +31,26 @@ nba-rag-assistant/
 - Ollama ejecutandose en `http://127.0.0.1:11434`
 - Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct` y `llama3.1`
 - `GEMINI_API_KEY` para usar embeddings de Google en free tier (recomendado)
-- Modelo de embeddings local disponible, por ejemplo `nomic-embed-text` (fallback)
+- Modelo de embeddings local disponible, por ejemplo `bge-m3` o `nomic-embed-text` (fallback)
 - `pdftotext` disponible en el sistema
 
 ## Uso
+
+Configurar Gemini una vez:
+
+```bash
+cp .env.example .env
+```
+
+Edita `.env` y deja la clave asi:
+
+```env
+GEMINI_API_KEY=tu_api_key
+```
+
+Las comillas son opcionales mientras la clave no tenga espacios. El proyecto
+carga `.env` automaticamente al ejecutar los scripts, y `.gitignore` evita que
+ese archivo se comitee.
 
 Comprobar estado del servidor y modelos:
 
@@ -76,31 +92,103 @@ python3 scripts/ingest_docs.py --force
 python3 scripts/ingest_docs.py --reset
 python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
 python3 scripts/ingest_docs.py --embedding-model google:auto-free
+python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
+python3 scripts/ingest_docs.py --embedding-model bge-m3
+python3 scripts/ingest_docs.py --embedding-model bge-m3 --batch-size 64
 python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
 ```
 
 Por defecto el proyecto usa `google:auto-free`, que intenta el embedding de
 Gemini mas avanzado disponible en free tier y, si no se puede, hace fallback
-al embedding local (`nomic-embed-text`). Si cambias el modelo de embeddings,
+al mejor embedding local instalado (`bge-m3`, `mxbai-embed-large`,
+`snowflake-arctic-embed` o `nomic-embed-text`). Si cambias el modelo de embeddings,
 reindexa con `--reset` y usa ese mismo modelo al consultar. Ejemplo fijando
 Gemini manualmente:
 
 ```bash
-export GEMINI_API_KEY="tu_api_key"
-python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001 --batch-size 10 --request-delay 2
+python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
 python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --embedding-model google:gemini-embedding-001
 ```
 
-Para la capa gratuita de Gemini conviene empezar conservador: `--batch-size 10`
-agrupa 10 fragmentos por peticion y `--request-delay 2` deja respirar la API
-entre lotes. Si aparece un 429, la ingesta espera y reintenta automaticamente;
-puedes suavizarla mas con `--request-delay 5 --retry-delay 60`.
+La ingesta usa `RETRIEVAL_DOCUMENT` para fragmentos de PDF, `RETRIEVAL_QUERY`
+para preguntas y anade titulos por documento/pagina a los embeddings para
+mejorar la recuperacion semantica.
+
+El chunking intenta respetar la estructura de documentos normativos: elimina
+cabeceras/pies repetidos de pagina, detecta reglas, articulos y secciones, y
+anade contexto `Document`, `Section` y `Pages` a cada chunk. El solapamiento
+por defecto es moderado para evitar fragmentos que empiecen en mitad de palabra
+o frase.
+
+La ingesta mantiene una cache local de embeddings en SQLite por modelo, titulo
+y hash de contenido. Si el proceso se corta o repites una reindexacion con los
+mismos chunks, reutiliza lo ya calculado. Puedes desactivarla con
+`--no-embedding-cache`.
+
+Para la capa gratuita de Gemini, la ingesta usa por defecto `--batch-size 20`
+y `--request-delay 1`. Si aparece un 429, espera y reintenta automaticamente;
+puedes suavizarla mas con `--batch-size 10 --request-delay 2 --retry-delay 60`.
+
+## Base vectorial (Qdrant) - recomendado
+
+Este proyecto soporta **Qdrant** como base vectorial (estado del arte, muy eficiente).
+
+### 1) Instalar y arrancar Qdrant (sin Docker)
+
+- Descarga el binario apropiado desde el repositorio oficial de Qdrant y descomprímelo.
+- Arráncalo apuntando a un directorio persistente, por ejemplo:
+
+```bash
+mkdir -p data/qdrant
+QDRANT__STORAGE__STORAGE_PATH=./data/qdrant ./tools/qdrant/bin/qdrant --disable-telemetry
+```
+
+Por defecto escucha en `http://127.0.0.1:6333`.
+La UI web (`scripts/web_chat.py`) intenta arrancar este binario automaticamente
+si Qdrant no esta ya disponible.
+
+### 2) Configurar variables de entorno
+
+Exporta estas variables (puedes ponerlas en tu `.env`):
+
+```bash
+QDRANT_URL="http://127.0.0.1:6333"
+QDRANT_COLLECTION="nba_chunks"
+```
+
+### 3) Migrar tu índice actual de SQLite a Qdrant (sin re-embeddings)
+
+Si ya tienes `data/rag_index.db` indexado, migra así:
+
+```bash
+python3 scripts/migrate_sqlite_to_qdrant.py --reset
+```
+
+### 4) Indexar directamente en Qdrant a partir de ahora
+
+```bash
+python3 scripts/ingest_docs.py --vector-backend qdrant
+```
+
+### 5) Consultar usando Qdrant
+
+Por defecto, `retrieve_context()` usa Qdrant si esta disponible; si no, cae a
+SQLite. Si exportas `QDRANT_URL`, `vector_backend=auto` tambien lo prioriza.
 
 Hacer preguntas sobre la normativa cargada:
 
 ```bash
 python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?"
 python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --top-k 1 --max-chunk-chars 220
+python3 scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7
+```
+
+Por defecto la recuperacion usa ranking semantico, senales lexicales y MMR sin
+re-ranking con LLM para responder mas rapido. Si quieres priorizar calidad sobre
+latencia en una consulta concreta, activa el re-ranking:
+
+```bash
+python3 scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7 --rerank
 ```
 
 Forzar el PDF de reglas o el CBA:
@@ -131,7 +219,9 @@ http://127.0.0.1:8000
 
 La interfaz permite consultar en modo respuesta, ver solo fuentes recuperadas,
 comparar reglas y CBA, cambiar `top-k`, seleccionar fuente y escoger modelos
-de chat y embeddings desde desplegables.
+de chat y embeddings desde desplegables. El toggle `Rerank LLM` esta apagado
+por defecto; activarlo puede mejorar el orden de fuentes, pero aumenta la
+latencia en CPU.
 
 ## Optimizaciones recientes
 

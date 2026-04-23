@@ -35,8 +35,8 @@ def main() -> int:
     parser.add_argument(
         "--top-k",
         type=int,
-        default=4,
-        help="Numero de chunks recuperados para el contexto. Por defecto: 4",
+        default=5,
+        help="Numero de chunks recuperados para el contexto. Por defecto: 5",
     )
     parser.add_argument(
         "--source",
@@ -74,19 +74,65 @@ def main() -> int:
         action="store_true",
         help="Solo muestra el contexto recuperado, sin llamar al modelo generativo.",
     )
+    parser.add_argument(
+        "--no-mmr",
+        action="store_true",
+        help="Desactiva MMR (diversidad) y usa ranking simple.",
+    )
+    parser.add_argument(
+        "--mmr-lambda",
+        type=float,
+        default=None,
+        help="Peso de relevancia en MMR (0-1). Por defecto: auto.",
+    )
+    parser.add_argument(
+        "--preselect",
+        type=int,
+        default=None,
+        help="Numero de candidatos iniciales antes de MMR/rerank. Por defecto: auto.",
+    )
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Activa re-ranking con el modelo chat (mas lento, bajo demanda).",
+    )
+    parser.add_argument(
+        "--no-rerank",
+        action="store_true",
+        help="Compatibilidad: el re-ranking ya esta desactivado por defecto.",
+    )
+    parser.add_argument(
+        "--rerank-model",
+        default=None,
+        help="Modelo para re-ranking (si se activa). Por defecto: el mismo que --model.",
+    )
     args = parser.parse_args()
     if args.top_k <= 0:
         parser.error("--top-k debe ser mayor que cero")
     if args.max_chunk_chars <= 0:
         parser.error("--max-chunk-chars debe ser mayor que cero")
+    if args.mmr_lambda is not None and not (0.0 <= args.mmr_lambda <= 1.0):
+        parser.error("--mmr-lambda debe estar entre 0.0 y 1.0")
+    if args.preselect is not None and args.preselect <= 0:
+        parser.error("--preselect debe ser mayor que cero")
 
     try:
+        extra_kwargs: dict = {
+            "use_mmr": not args.no_mmr,
+            "enable_llm_rerank": bool(args.rerank and not args.no_rerank),
+            "rerank_model": args.rerank_model or args.model,
+        }
+        if args.mmr_lambda is not None:
+            extra_kwargs["mmr_lambda"] = args.mmr_lambda
+        if args.preselect is not None:
+            extra_kwargs["preselect_candidates"] = args.preselect
         result = retrieve_context(
             question=args.question,
             top_k=args.top_k,
             source=args.source,
             embedding_model=args.embedding_model,
             max_chunk_chars=args.max_chunk_chars,
+            **extra_kwargs,
         )
     except RagError as exc:
         print(f"Error al recuperar contexto: {exc}")

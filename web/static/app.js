@@ -13,6 +13,7 @@ const topKInput = document.querySelector("#topKInput");
 const chunkInput = document.querySelector("#chunkInput");
 const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
+const rerankInput = document.querySelector("#rerankInput");
 const themeToggle = document.querySelector("#themeToggle");
 
 function applyTheme(theme) {
@@ -83,14 +84,24 @@ function renderSources(contexts = []) {
 
 function renderStatus(data) {
   const chunkCount = data.chunk_count ?? 0;
+  const qdrantCount = data.qdrant_count ?? 0;
   const documentCount = data.document_count ?? 0;
-  statusLine.textContent = `Indice: ${chunkCount} chunks`;
+  const backend = data.vector_backend === "qdrant" ? "Qdrant" : "SQLite";
+  const visibleChunks = data.vector_backend === "qdrant" && data.qdrant_count != null
+    ? qdrantCount
+    : chunkCount;
+  statusLine.textContent = `Indice: ${backend} (${visibleChunks} chunks)`;
   indexStats.replaceChildren();
 
   const total = document.createElement("div");
   total.className = "stat-line";
-  total.innerHTML = `<strong>${documentCount} docs</strong><span>${chunkCount} chunks</span>`;
+  total.innerHTML = `<strong>${backend}</strong><span>${visibleChunks} chunks</span>`;
   indexStats.appendChild(total);
+
+  const local = document.createElement("div");
+  local.className = "stat-line";
+  local.innerHTML = `<strong>${documentCount} docs SQLite</strong><span>${chunkCount} chunks</span>`;
+  indexStats.appendChild(local);
 
   for (const source of data.sources ?? []) {
     const row = document.createElement("div");
@@ -115,9 +126,9 @@ async function loadStatus() {
   }
 }
 
-function replaceSelectOptions(select, values, fallbackValue) {
+function replaceSelectOptions(select, values, fallbackValue, preservePrevious = true) {
   const previous = select.value || fallbackValue;
-  const uniqueValues = [...new Set([fallbackValue, previous, ...values].filter(Boolean))];
+  const uniqueValues = [...new Set([fallbackValue, ...values].filter(Boolean))];
   select.replaceChildren();
   for (const value of uniqueValues) {
     const option = document.createElement("option");
@@ -125,15 +136,20 @@ function replaceSelectOptions(select, values, fallbackValue) {
     option.textContent = value;
     select.appendChild(option);
   }
-  select.value = uniqueValues.includes(previous) ? previous : fallbackValue;
+  select.value = preservePrevious && uniqueValues.includes(previous) ? previous : fallbackValue;
 }
 
 async function loadModels() {
   try {
     const response = await fetch("/api/models");
     const data = await response.json();
-    replaceSelectOptions(modelInput, data.chat_models ?? [], "qwen2.5:3b-instruct");
-    replaceSelectOptions(embeddingInput, data.embedding_models ?? [], "google:auto-free");
+    replaceSelectOptions(modelInput, data.chat_models ?? [], "qwen2.5:3b-instruct", false);
+    replaceSelectOptions(
+      embeddingInput,
+      data.embedding_models ?? [],
+      data.active_embedding_model || "google:auto-free",
+      false,
+    );
   } catch (error) {
     // Static fallback options in the HTML are enough when Ollama is offline.
   }
@@ -148,6 +164,7 @@ function payloadFor(question) {
     maxChunkChars: Number(chunkInput.value),
     model: modelInput.value.trim(),
     embeddingModel: embeddingInput.value.trim(),
+    enableRerank: modeSelect.value !== "context" && rerankInput.checked,
   };
 }
 

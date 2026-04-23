@@ -6,4 +6,8 @@ __pycache__/
 data/*.db
 data/*.sqlite
 data/*.sqlite3
+data/qdrant/
+data/qdrant-web.log
 data/extracted/
+tools/qdrant/
+.qdrant-initialized

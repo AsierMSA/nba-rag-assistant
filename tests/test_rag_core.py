@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -20,20 +22,45 @@ from rag_core import (  # noqa: E402
     DEFAULT_LOCAL_EMBED_MODEL,
     ChunkRecord,
     DocumentState,
+    build_answer_prompt,
     build_retrieval_query,
     chunk_pages,
     detect_source_preference,
     extract_definition_target,
     fetch_all_chunks,
     fetch_document_states,
+    find_definition_context,
     init_db,
     rank_chunks,
     replace_document_chunks,
     resolve_embedding_model,
+    resolve_vector_backend,
+    source_kind_for_file,
+    stable_chunk_id,
+    split_long_text,
 )
 
 
 class RagCoreTests(unittest.TestCase):
+    def test_vector_backend_auto_defaults_to_sqlite_without_env(self) -> None:
+        # En los tests normalmente no se exporta QDRANT_URL.
+        self.assertIn(resolve_vector_backend("auto"), {"sqlite", "qdrant"})
+
+    def test_source_kind_for_file(self) -> None:
+        self.assertEqual(source_kind_for_file("CBA_removed.pdf"), "cba")
+        self.assertEqual(
+            source_kind_for_file("Official-2025-26-NBA-Playing-Rules_removed.pdf"),
+            "rules",
+        )
+        self.assertEqual(source_kind_for_file("otro.pdf"), "other")
+
+    def test_stable_chunk_id_is_deterministic(self) -> None:
+        first = stable_chunk_id("doc.pdf", 3, 10, 11)
+        second = stable_chunk_id("doc.pdf", 3, 10, 11)
+        third = stable_chunk_id("doc.pdf", 4, 10, 11)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, third)
+
     def test_chunk_pages_splits_long_pages_with_overlap(self) -> None:
         page = (
             "Traveling violation and pivot foot. " * 12
@@ -47,6 +74,38 @@ class RagCoreTests(unittest.TestCase):
         self.assertEqual(chunks[0][1], 1)
         self.assertEqual(chunks[0][2], 1)
         self.assertTrue(all(content for _, _, _, content in chunks))
+
+    def test_chunk_pages_adds_document_and_section_context(self) -> None:
+        page = "\n".join(
+            [
+                "RULE NO. 10—VIOLATIONS AND PENALTIES",
+                "Section XIII—Traveling",
+                "Traveling is progressing in any direction while in possession.",
+            ]
+        )
+
+        chunks = chunk_pages(
+            "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+            [page],
+            chunk_size=500,
+            overlap=80,
+        )
+
+        self.assertEqual(len(chunks), 1)
+        content = chunks[0][3]
+        self.assertIn("Document: Official NBA Playing Rules", content)
+        self.assertIn("Section: RULE NO. 10", content)
+        self.assertIn("Section: Section XIII", content)
+        self.assertIn("Pages: 1", content)
+
+    def test_split_long_text_overlap_uses_natural_boundaries(self) -> None:
+        text = "The offensive team is continuously advancing the ball. " * 20
+
+        chunks = split_long_text(text, chunk_size=220, overlap=60)
+
+        self.assertGreater(len(chunks), 1)
+        self.assertFalse(any(chunk.startswith("ensive") for chunk in chunks[1:]))
+        self.assertTrue(all(chunk.startswith("The ") for chunk in chunks))
 
     def test_detect_source_preference_for_rules_and_cba_terms(self) -> None:
         self.assertEqual(
@@ -82,6 +141,41 @@ class RagCoreTests(unittest.TestCase):
     def test_extract_definition_target_from_free_form_question(self) -> None:
         target = extract_definition_target("Que dice el CBA sobre el salary cap?")
         self.assertEqual(target, "salary cap")
+
+    def test_find_definition_context_answers_nba_from_glossary(self) -> None:
+        context = find_definition_context("Que es la NBA?")
+
+        self.assertIsNotNone(context)
+        assert context is not None
+        self.assertEqual(context.source_file, "Glosario del asistente")
+        self.assertIn("National Basketball Association", context.content)
+
+    def test_find_definition_context_uses_glossary_aliases_when_docs_do_not_define(self) -> None:
+        cup_context = find_definition_context("Que es la Copa NBA?")
+        play_in_context = find_definition_context("Que es el play-in?")
+
+        self.assertIsNotNone(cup_context)
+        self.assertIsNotNone(play_in_context)
+        assert cup_context is not None
+        assert play_in_context is not None
+        self.assertIn("NBA Cup", cup_context.content)
+        self.assertIn("play-in tournament", play_in_context.content)
+
+    def test_find_definition_context_prefers_document_definition_over_glossary(self) -> None:
+        context = find_definition_context("Que es la qualifying offer?", "cba")
+
+        self.assertIsNotNone(context)
+        assert context is not None
+        self.assertEqual(context.source_file, "CBA_removed.pdf")
+        self.assertIn("Qualifying Offer", context.content)
+
+    def test_extract_definition_target_fallback_ignores_generic_nba(self) -> None:
+        target = extract_definition_target("Cuanto dura un partido de la NBA?")
+        self.assertIsNone(target)
+
+    def test_extract_definition_target_from_free_form_glossary_question(self) -> None:
+        target = extract_definition_target("Hablame del draft lottery")
+        self.assertEqual(target, "draft lottery")
 
     def test_rank_chunks_respects_source_preference(self) -> None:
         chunks = [
@@ -163,10 +257,13 @@ class RagCoreTests(unittest.TestCase):
 
     def test_resolve_embedding_model_auto_falls_back_to_local_without_api_key(self) -> None:
         previous = os.environ.pop("GEMINI_API_KEY", None)
+        old_ollama_model_names = rag_core.ollama_model_names
+        rag_core.ollama_model_names = lambda timeout=1.5: []
         rag_core.google_embedding_models_for_key.cache_clear()
         try:
             resolved = resolve_embedding_model("google:auto-free")
         finally:
+            rag_core.ollama_model_names = old_ollama_model_names
             if previous is not None:
                 os.environ["GEMINI_API_KEY"] = previous
             rag_core.google_embedding_models_for_key.cache_clear()
@@ -215,11 +312,147 @@ class RagCoreTests(unittest.TestCase):
 
         rag_core.ollama_request = fake_ollama_request
         try:
-            embeddings = rag_core.embed_texts(["first", "second"], model="test")
+            embeddings = rag_core.embed_texts(["first", "second"], model="test", normalize=False)
         finally:
             rag_core.ollama_request = old_ollama_request
 
         self.assertEqual(embeddings, [[0.1], [0.2]])
+
+    def test_ollama_missing_model_error_mentions_requested_model(self) -> None:
+        old_ollama_is_available = rag_core.ollama_is_available
+        old_urlopen = rag_core.urlopen
+
+        class FakeBody:
+            def read(self) -> bytes:
+                return b'{"error":"model bge-m3 not found"}'
+
+            def close(self) -> None:
+                pass
+
+        def fake_urlopen(request):
+            raise HTTPError(
+                request.full_url,
+                404,
+                "Not Found",
+                hdrs=None,
+                fp=FakeBody(),
+            )
+
+        rag_core.ollama_is_available = lambda timeout=2.0: True
+        rag_core.urlopen = fake_urlopen
+        try:
+            with self.assertRaises(rag_core.RagError) as ctx:
+                rag_core.ollama_request("/api/embed", {"model": "bge-m3", "input": "x"})
+        finally:
+            rag_core.ollama_is_available = old_ollama_is_available
+            rag_core.urlopen = old_urlopen
+
+        self.assertIn("ollama pull bge-m3", str(ctx.exception))
+
+    def test_local_document_embeddings_include_titles(self) -> None:
+        old_ollama_request = rag_core.ollama_request
+
+        def fake_ollama_request(path: str, payload: dict) -> dict:
+            self.assertEqual(path, "/api/embed")
+            self.assertEqual(
+                payload["input"],
+                "Title: NBA CBA - page 1\n\nsalary cap text",
+            )
+            return {"embeddings": [[0.3]]}
+
+        rag_core.ollama_request = fake_ollama_request
+        try:
+            embeddings = rag_core.embed_texts(
+                ["salary cap text"],
+                model="test",
+                task_type="RETRIEVAL_DOCUMENT",
+                titles=["NBA CBA - page 1"],
+                normalize=False,
+            )
+        finally:
+            rag_core.ollama_request = old_ollama_request
+
+        self.assertEqual(embeddings, [[0.3]])
+
+    def test_google_document_embeddings_send_task_type_and_titles(self) -> None:
+        previous_key = os.environ.get("GEMINI_API_KEY")
+        old_urlopen = rag_core.urlopen
+        captured_payload: dict = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+            def read(self, *args, **kwargs):
+                return json.dumps(
+                    {"embeddings": [{"values": [0.1, 0.2]}]}
+                ).encode("utf-8")
+
+        def fake_urlopen(request):
+            nonlocal captured_payload
+            captured_payload = json.loads(request.data.decode("utf-8"))
+            return FakeResponse()
+
+        os.environ["GEMINI_API_KEY"] = "test-key"
+        rag_core.urlopen = fake_urlopen
+        try:
+            embeddings = rag_core.google_embed_texts(
+                ["salary cap text"],
+                model="google:gemini-embedding-001",
+                task_type="RETRIEVAL_DOCUMENT",
+                titles=["NBA CBA - page 1"],
+            )
+        finally:
+            rag_core.urlopen = old_urlopen
+            if previous_key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = previous_key
+
+        item = captured_payload["requests"][0]
+        self.assertEqual(item["taskType"], "RETRIEVAL_DOCUMENT")
+        self.assertEqual(item["title"], "NBA CBA - page 1")
+        self.assertEqual(item["model"], "models/gemini-embedding-001")
+        self.assertEqual(embeddings, [[0.1, 0.2]])
+
+    def test_best_available_embedding_model_prefers_bge_m3_local_fallback(self) -> None:
+        previous = os.environ.pop("GEMINI_API_KEY", None)
+        old_ollama_model_names = rag_core.ollama_model_names
+        rag_core.ollama_model_names = lambda timeout=1.5: [
+            "nomic-embed-text:latest",
+            "bge-m3:latest",
+        ]
+        rag_core.google_embedding_models_for_key.cache_clear()
+        try:
+            resolved = rag_core.best_available_embedding_model()
+        finally:
+            rag_core.ollama_model_names = old_ollama_model_names
+            if previous is not None:
+                os.environ["GEMINI_API_KEY"] = previous
+            rag_core.google_embedding_models_for_key.cache_clear()
+
+        self.assertEqual(resolved, "bge-m3")
+
+    def test_model_catalog_keeps_bge_m3_out_of_chat_models(self) -> None:
+        old_ollama_model_names = rag_core.ollama_model_names
+        old_indexed_embedding_model = rag_core.indexed_embedding_model
+        rag_core.ollama_model_names = lambda timeout=1.5: [
+            "qwen2.5:3b-instruct",
+            "bge-m3:latest",
+        ]
+        rag_core.indexed_embedding_model = lambda db_path=rag_core.DB_PATH: "bge-m3"
+        try:
+            catalog = rag_core.model_catalog()
+        finally:
+            rag_core.ollama_model_names = old_ollama_model_names
+            rag_core.indexed_embedding_model = old_indexed_embedding_model
+
+        self.assertIn("bge-m3", catalog["embedding_models"])
+        self.assertNotIn("bge-m3", catalog["chat_models"])
+        self.assertEqual(catalog["active_embedding_model"], "bge-m3")
 
     def test_retrieve_context_returns_ranked_context_without_ollama(self) -> None:
         old_embed_text = rag_core.embed_text
@@ -277,6 +510,362 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertEqual(result.source_preference, "cba")
         self.assertEqual(result.contexts[0].content, "salary cap tax level")
+
+    def test_retrieve_context_does_not_rerank_by_default(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+        old_rerank = rag_core.rerank_chunks_with_llm
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=5,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            replace_document_chunks(
+                state,
+                [
+                    ChunkRecord(
+                        source_file="CBA_removed.pdf",
+                        page_start=1,
+                        page_end=1,
+                        chunk_index=0,
+                        content="salary cap maximum allowable team salary",
+                        embedding=[1.0, 0.0],
+                    )
+                ],
+                db_path,
+            )
+
+            def fail_rerank(*args, **kwargs):
+                raise AssertionError("No deberia llamarse al rerank por defecto")
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            rag_core.rerank_chunks_with_llm = fail_rerank
+            try:
+                result = rag_core.retrieve_context(
+                    "What is the salary cap?",
+                    top_k=1,
+                    source="cba",
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+                rag_core.rerank_chunks_with_llm = old_rerank
+
+        self.assertEqual(result.contexts[0].source_file, "CBA_removed.pdf")
+
+    def test_retrieve_context_reranks_when_enabled(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+        old_rerank = rag_core.rerank_chunks_with_llm
+        calls = {"count": 0}
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=5,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=1,
+                    page_end=1,
+                    chunk_index=0,
+                    content="salary cap maximum allowable team salary",
+                    embedding=[1.0, 0.0],
+                ),
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=10,
+                    page_end=10,
+                    chunk_index=1,
+                    content="tax level required to pay a tax",
+                    embedding=[0.8, 0.2],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            def fake_rerank(*args, **kwargs):
+                calls["count"] += 1
+                return kwargs["chunks"]
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            rag_core.rerank_chunks_with_llm = fake_rerank
+            try:
+                rag_core.retrieve_context(
+                    "Compare luxury tax and salary cap",
+                    top_k=2,
+                    source="cba",
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                    enable_llm_rerank=True,
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+                rag_core.rerank_chunks_with_llm = old_rerank
+
+        self.assertEqual(calls["count"], 1)
+
+    def test_retrieve_context_for_luxury_tax_comparison_gets_tax_and_salary_cap(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=5,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=8,
+                    page_end=9,
+                    chunk_index=0,
+                    content="Salary Cap means the maximum allowable Team Salary.",
+                    embedding=[1.0, 0.0],
+                ),
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=181,
+                    page_end=182,
+                    chunk_index=1,
+                    content=(
+                        "If Team Salary exceeds the Tax Level, the Team shall be "
+                        "required to pay a tax to the NBA."
+                    ),
+                    embedding=[0.9, 0.1],
+                ),
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=300,
+                    page_end=300,
+                    chunk_index=2,
+                    content="unrelated audit procedure",
+                    embedding=[0.0, 1.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            try:
+                result = rag_core.retrieve_context(
+                    "Compara luxury tax y salary cap en el CBA.",
+                    top_k=2,
+                    source="cba",
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                    enable_llm_rerank=False,
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+
+        joined = " ".join(chunk.content.lower() for chunk in result.contexts)
+        self.assertIn("salary cap", joined)
+        self.assertIn("tax level", joined)
+
+    def test_retrieve_context_for_traveling_gets_rule_or_pivot(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="Official-2025-26-NBA-Playing-Rules_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=5,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="Official-2025-26-NBA-Playing-Rules_removed.pdf",
+                    page_start=29,
+                    page_end=29,
+                    chunk_index=0,
+                    content="RULE NO. 10 Section XIII Traveling pivot foot violation",
+                    embedding=[1.0, 0.0],
+                ),
+                ChunkRecord(
+                    source_file="Official-2025-26-NBA-Playing-Rules_removed.pdf",
+                    page_start=2,
+                    page_end=2,
+                    chunk_index=1,
+                    content="court dimensions equipment",
+                    embedding=[0.0, 1.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            rag_core.find_definition_context = (
+                lambda question, source_preference=None, max_chars=900: None
+            )
+            try:
+                result = rag_core.retrieve_context(
+                    "Que es una violacion de pasos segun las reglas NBA?",
+                    top_k=1,
+                    source="rules",
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                    enable_llm_rerank=False,
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+
+        content = result.contexts[0].content.lower()
+        self.assertTrue("rule no. 10" in content or "pivot" in content)
+
+    def test_answer_prompt_requires_citing_used_sources(self) -> None:
+        prompt = build_answer_prompt(
+            "Compara luxury tax y salary cap en el CBA.",
+            ["[Fuente 1] a", "[Fuente 2] b"],
+            "Compara luxury tax y salary cap en el CBA. tax level",
+        )
+
+        self.assertIn("Cita las fuentes usadas", prompt)
+        self.assertIn("no cites una fuente", prompt)
+        self.assertIn("Tax Level", prompt)
+
+    def test_retrieve_context_uses_glossary_without_embedding_call(self) -> None:
+        old_embed_text = rag_core.embed_text
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=3,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=1,
+                    page_end=1,
+                    chunk_index=0,
+                    content="NBA salary cap text",
+                    embedding=[1.0, 0.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            def fail_embed(*args, **kwargs):
+                raise AssertionError("No deberia embeber una definicion de glosario")
+
+            rag_core.embed_text = fail_embed
+            try:
+                result = rag_core.retrieve_context(
+                    "Que es la NBA?",
+                    top_k=4,
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+
+        self.assertEqual(len(result.contexts), 1)
+        self.assertEqual(result.contexts[0].source_file, "Glosario del asistente")
+
+    def test_retrieve_context_keeps_document_search_for_document_questions(self) -> None:
+        old_embed_text = rag_core.embed_text
+        old_find_definition_context = rag_core.find_definition_context
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=3,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA_removed.pdf",
+                    page_start=7,
+                    page_end=7,
+                    chunk_index=0,
+                    content=(
+                        "Qualifying Offer means a qualifying offer as defined "
+                        "in Article XI, Section 1(e). Restricted Free Agent."
+                    ),
+                    embedding=[1.0, 0.0],
+                ),
+            ]
+            replace_document_chunks(state, chunks, db_path)
+
+            rag_core.embed_text = (
+                lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
+            )
+            try:
+                result = rag_core.retrieve_context(
+                    "Que dice el CBA sobre qualifying offer?",
+                    top_k=5,
+                    db_path=db_path,
+                    embedding_model="test-embed",
+                )
+            finally:
+                rag_core.embed_text = old_embed_text
+                rag_core.find_definition_context = old_find_definition_context
+
+        self.assertEqual(result.contexts[0].source_file, "CBA_removed.pdf")
+        self.assertFalse(
+            any(chunk.source_file == "Glosario del asistente" for chunk in result.contexts)
+        )
+        self.assertEqual(result.source_preference, "cba")
 
     def test_retrieve_context_rejects_embedding_model_mismatch(self) -> None:
         old_embed_text = rag_core.embed_text

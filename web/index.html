@@ -41,7 +41,7 @@
 
         <div class="control-row">
           <label for="topKInput">Top K</label>
-          <input id="topKInput" type="number" min="1" max="8" value="4">
+          <input id="topKInput" type="number" min="1" max="10" value="5">
         </div>
 
         <div class="control-row">
@@ -62,11 +62,17 @@
           <select id="embeddingInput">
             <option value="google:auto-free">google:auto-free</option>
             <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
+            <option value="bge-m3">bge-m3</option>
             <option value="nomic-embed-text">nomic-embed-text</option>
             <option value="mxbai-embed-large">mxbai-embed-large</option>
             <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
           </select>
         </div>
+
+        <label class="check-row" for="rerankInput">
+          <input id="rerankInput" type="checkbox">
+          <span>Rerank LLM</span>
+        </label>
 
         <div class="quick-actions" aria-label="Preguntas rapidas">
           <button type="button" data-prompt="Que es una violacion de pasos segun las reglas NBA?">Pasos</button>
