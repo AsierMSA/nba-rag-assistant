@@ -47,6 +47,7 @@ function addMessage(role, text = "") {
   article.appendChild(body);
   chatLog.appendChild(article);
   chatLog.scrollTop = chatLog.scrollHeight;
+  body.messageArticle = article;
   return body;
 }
 
@@ -91,6 +92,54 @@ function renderSources(contexts = []) {
     card.append(header, preview);
     sourceRail.appendChild(card);
   }
+}
+
+function formatDuration(seconds) {
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  if (safeSeconds < 1) {
+    return "menos de 1 segundo";
+  }
+  const rounded = Math.round(safeSeconds);
+  return `${rounded} ${rounded === 1 ? "segundo" : "segundos"}`;
+}
+
+function renderAnswerFooter(body, contexts = [], elapsedSeconds = 0) {
+  const article = body.messageArticle || body.closest(".message");
+  if (!article || article.querySelector(".answer-footer")) {
+    return;
+  }
+
+  const footer = document.createElement("footer");
+  footer.className = "answer-footer";
+
+  const timing = document.createElement("div");
+  timing.className = "answer-timing";
+  timing.textContent = `Pensado en ${formatDuration(elapsedSeconds)}`;
+  footer.appendChild(timing);
+
+  const sourceList = document.createElement("div");
+  sourceList.className = "answer-sources";
+  const sourceTitle = document.createElement("strong");
+  sourceTitle.textContent = "Fuentes";
+  sourceList.appendChild(sourceTitle);
+
+  if (!contexts.length) {
+    const empty = document.createElement("span");
+    empty.textContent = "Sin fuentes recuperadas";
+    sourceList.appendChild(empty);
+  } else {
+    const list = document.createElement("ol");
+    for (const context of contexts) {
+      const item = document.createElement("li");
+      item.textContent = `[Fuente ${context.index}] ${context.source_file}, p. ${context.page_start}-${context.page_end}`;
+      list.appendChild(item);
+    }
+    sourceList.appendChild(list);
+  }
+
+  footer.appendChild(sourceList);
+  article.appendChild(footer);
+  chatLog.scrollTop = chatLog.scrollHeight;
 }
 
 function renderStatus(data) {
@@ -208,6 +257,7 @@ async function ask(question) {
     const decoder = new TextDecoder();
     let buffer = "";
     let answer = "";
+    let currentMeta = { contexts: [] };
 
     while (true) {
       const { value, done } = await reader.read();
@@ -220,6 +270,7 @@ async function ask(question) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (event.type === "meta") {
+          currentMeta = event;
           updateMeta(event);
           if (event.mode === "context") {
             clearThinking(assistantBody);
@@ -240,6 +291,17 @@ async function ask(question) {
           clearThinking(assistantBody);
           assistantBody.parentElement.classList.add("error");
           assistantBody.textContent = event.message;
+          renderAnswerFooter(
+            assistantBody,
+            currentMeta.contexts ?? [],
+            event.elapsed_seconds ?? 0,
+          );
+        } else if (event.type === "done") {
+          renderAnswerFooter(
+            assistantBody,
+            currentMeta.contexts ?? [],
+            event.elapsed_seconds ?? 0,
+          );
         }
       }
     }

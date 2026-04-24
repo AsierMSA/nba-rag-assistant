@@ -188,6 +188,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def handle_ask_stream(self) -> None:
+        started_at = time.perf_counter()
         payload = self.read_json_body()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
@@ -278,7 +279,9 @@ class RagWebHandler(BaseHTTPRequestHandler):
             )
 
             if mode == "context":
-                self.write_event({"type": "done"})
+                self.write_event(
+                    {"type": "done", "elapsed_seconds": time.perf_counter() - started_at}
+                )
                 return
 
             for token in answer_with_context_stream(
@@ -289,9 +292,17 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 retrieval_question=retrieval_question,
             ):
                 self.write_event({"type": "token", "token": token})
-            self.write_event({"type": "done"})
+            self.write_event(
+                {"type": "done", "elapsed_seconds": time.perf_counter() - started_at}
+            )
         except Exception as exc:  # noqa: BLE001
-            self.write_event({"type": "error", "message": str(exc)})
+            self.write_event(
+                {
+                    "type": "error",
+                    "message": str(exc),
+                    "elapsed_seconds": time.perf_counter() - started_at,
+                }
+            )
 
     def read_json_body(self) -> dict:
         length = bounded_int(self.headers.get("Content-Length"), 0, 0, 64_000)

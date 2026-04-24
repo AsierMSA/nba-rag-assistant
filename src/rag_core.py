@@ -59,7 +59,9 @@ QDRANT_URL = QDRANT_URL_ENV or "http://127.0.0.1:6333"
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "").strip() or "nba_chunks"
 SUGGESTED_CHAT_MODELS = (
     DEFAULT_CHAT_MODEL,
-    "llama3.1",
+    "qwen2.5:7b",
+    "gemma3:4b",
+    "deepseek-r1:8b",
 )
 SUGGESTED_EMBED_MODELS = (
     DEFAULT_EMBED_MODEL,
