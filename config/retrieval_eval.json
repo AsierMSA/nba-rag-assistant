@@ -1,0 +1,66 @@
+[
+  {
+    "id": "cba_current",
+    "question": "El CBA que tengo esta vigente?",
+    "source": "cba",
+    "top_k": 3,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["2017 CBA", "Agreement", "June 28, 2023"]
+  },
+  {
+    "id": "salary_cap",
+    "question": "Que dice el CBA sobre el salary cap?",
+    "source": "cba",
+    "top_k": 3,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Salary Cap"]
+  },
+  {
+    "id": "salary_cap_over",
+    "question": "Que pasa si un equipo excede el limite salarial?",
+    "source": "cba",
+    "top_k": 4,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Team Salary does not exceed the Salary Cap plus", "Exceptions"]
+  },
+  {
+    "id": "bargaining",
+    "question": "A que se refiere el CBA con bargain?",
+    "source": "cba",
+    "top_k": 3,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["collective bargaining", "NBA and the Players Association"]
+  },
+  {
+    "id": "luxury_tax",
+    "question": "Compara luxury tax y salary cap en el CBA",
+    "source": "cba",
+    "top_k": 5,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Tax Level", "Salary Cap"]
+  },
+  {
+    "id": "traveling",
+    "question": "Que es una violacion de pasos segun las reglas NBA?",
+    "source": "rules",
+    "top_k": 3,
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Traveling", "pivot"]
+  },
+  {
+    "id": "shot_clock",
+    "question": "Que dice la regla del reloj de posesion?",
+    "source": "rules",
+    "top_k": 3,
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["shot clock"]
+  },
+  {
+    "id": "qualifying_offer",
+    "question": "Que dice el CBA sobre qualifying offer?",
+    "source": "cba",
+    "top_k": 3,
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Qualifying Offer"]
+  }
+]

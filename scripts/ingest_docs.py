@@ -21,6 +21,7 @@ from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_SIZE,
     DEFAULT_EMBED_MODEL,
     DEFAULT_INGEST_BATCH_SIZE,
+    DEFAULT_VECTOR_BACKEND,
     DB_PATH,
     DOCS_DIR,
     INDEX_VERSION,
@@ -96,10 +97,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--vector-backend",
         choices=["auto", "sqlite", "qdrant"],
-        default="auto",
+        default=DEFAULT_VECTOR_BACKEND,
         help=(
             "Backend del índice vectorial. "
-            "auto usa Qdrant si está definido QDRANT_URL; si no, SQLite."
+            f"Por defecto: {DEFAULT_VECTOR_BACKEND}. "
+            "auto usa Qdrant si está definido QDRANT_URL o el servicio esta vivo; si no, SQLite."
         ),
     )
     parser.add_argument(

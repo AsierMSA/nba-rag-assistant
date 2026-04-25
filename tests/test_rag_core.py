@@ -46,6 +46,31 @@ class RagCoreTests(unittest.TestCase):
         # En los tests normalmente no se exporta QDRANT_URL.
         self.assertIn(resolve_vector_backend("auto"), {"sqlite", "qdrant"})
 
+    def test_ollama_payload_adds_keep_alive_only_for_runtime_paths(self) -> None:
+        generated = rag_core.prepare_ollama_payload(
+            "/api/generate",
+            {"model": "test", "prompt": "hola"},
+        )
+        tags = rag_core.prepare_ollama_payload("/api/tags", {})
+
+        self.assertEqual(generated["keep_alive"], rag_core.OLLAMA_KEEP_ALIVE)
+        self.assertNotIn("keep_alive", tags)
+
+    def test_ollama_runtime_config_exposes_safe_defaults(self) -> None:
+        config = rag_core.ollama_runtime_config()
+
+        self.assertGreaterEqual(config["num_thread"], 1)
+        self.assertGreaterEqual(config["num_ctx"], 512)
+        self.assertGreaterEqual(config["num_predict"], 64)
+        self.assertIn("keep_alive", config)
+
+    def test_generation_options_accept_per_request_overrides(self) -> None:
+        options = rag_core.generation_options({"num_ctx": 1536, "num_predict": 220})
+
+        self.assertEqual(options["num_ctx"], 1536)
+        self.assertEqual(options["num_predict"], 220)
+        self.assertEqual(options["num_thread"], rag_core.DEFAULT_NUM_THREADS)
+
     def test_source_kind_for_file(self) -> None:
         self.assertEqual(source_kind_for_file("CBA_removed.pdf"), "cba")
         self.assertEqual(
@@ -117,11 +142,19 @@ class RagCoreTests(unittest.TestCase):
             "rules",
         )
         self.assertEqual(
+            detect_source_preference("Que dice la regla del reloj de posesion?"),
+            "rules",
+        )
+        self.assertEqual(
             detect_source_preference("What is the salary cap?"),
             "cba",
         )
         self.assertEqual(
             detect_source_preference("Cual es el limite salarial de los equipos?"),
+            "cba",
+        )
+        self.assertEqual(
+            detect_source_preference("El CBA que tengo esta vigente?"),
             "cba",
         )
         self.assertIsNone(detect_source_preference("Resume el contexto principal"))
@@ -137,6 +170,18 @@ class RagCoreTests(unittest.TestCase):
             "cba",
         )
         self.assertIn("salary cap", salary_query)
+
+        current_cba_query = build_retrieval_query("El CBA que tengo esta vigente?", "cba")
+        self.assertIn("entered into as of June 28, 2023", current_cba_query)
+        self.assertIn("2029-30 Salary Cap Year", current_cba_query)
+
+    def test_vector_search_query_skips_llm_translation_by_default(self) -> None:
+        old_translate = rag_core.translate_to_english_for_retrieval
+        rag_core.translate_to_english_for_retrieval = lambda text, model=DEFAULT_EMBED_MODEL: "translated"
+        try:
+            self.assertEqual(rag_core.build_vector_search_query("Que es el CBA?"), "Que es el CBA?")
+        finally:
+            rag_core.translate_to_english_for_retrieval = old_translate
 
     def test_extract_definition_target_from_free_form_question(self) -> None:
         target = extract_definition_target("Que dice el CBA sobre el salary cap?")
@@ -206,6 +251,38 @@ class RagCoreTests(unittest.TestCase):
         )
 
         self.assertEqual(selected[0].source_file, "CBA_removed.pdf")
+
+    def test_rank_chunks_uses_qdrant_score_without_returning_vectors(self) -> None:
+        chunks = [
+            ChunkRecord(
+                source_file="CBA_removed.pdf",
+                page_start=1,
+                page_end=1,
+                chunk_index=0,
+                content="weak lexical match",
+                embedding=[],
+                score=0.95,
+            ),
+            ChunkRecord(
+                source_file="CBA_removed.pdf",
+                page_start=2,
+                page_end=2,
+                chunk_index=1,
+                content="weak lexical match",
+                embedding=[],
+                score=0.2,
+            ),
+        ]
+
+        selected = rank_chunks(
+            question="cba vigente",
+            question_embedding=[1.0, 0.0],
+            chunks=chunks,
+            top_k=1,
+            source_preference="cba",
+        )
+
+        self.assertEqual(selected[0].page_start, 1)
 
     def test_fetch_document_states_handles_legacy_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -503,6 +580,7 @@ class RagCoreTests(unittest.TestCase):
                     source="cba",
                     db_path=db_path,
                     embedding_model="test-embed",
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
@@ -560,6 +638,7 @@ class RagCoreTests(unittest.TestCase):
                     source="cba",
                     db_path=db_path,
                     embedding_model="test-embed",
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
@@ -625,6 +704,7 @@ class RagCoreTests(unittest.TestCase):
                     db_path=db_path,
                     embedding_model="test-embed",
                     enable_llm_rerank=True,
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
@@ -694,6 +774,7 @@ class RagCoreTests(unittest.TestCase):
                     db_path=db_path,
                     embedding_model="test-embed",
                     enable_llm_rerank=False,
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
@@ -706,6 +787,7 @@ class RagCoreTests(unittest.TestCase):
     def test_retrieve_context_for_traveling_gets_rule_or_pivot(self) -> None:
         old_embed_text = rag_core.embed_text
         old_find_definition_context = rag_core.find_definition_context
+        old_translate = rag_core.translate_to_english_for_retrieval
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "rag.db"
@@ -745,6 +827,7 @@ class RagCoreTests(unittest.TestCase):
             rag_core.find_definition_context = (
                 lambda question, source_preference=None, max_chars=900: None
             )
+            rag_core.translate_to_english_for_retrieval = lambda text, model=DEFAULT_EMBED_MODEL: text
             try:
                 result = rag_core.retrieve_context(
                     "Que es una violacion de pasos segun las reglas NBA?",
@@ -753,10 +836,12 @@ class RagCoreTests(unittest.TestCase):
                     db_path=db_path,
                     embedding_model="test-embed",
                     enable_llm_rerank=False,
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
                 rag_core.find_definition_context = old_find_definition_context
+                rag_core.translate_to_english_for_retrieval = old_translate
 
         content = result.contexts[0].content.lower()
         self.assertTrue("rule no. 10" in content or "pivot" in content)
@@ -768,9 +853,13 @@ class RagCoreTests(unittest.TestCase):
             "Compara luxury tax y salary cap en el CBA. tax level",
         )
 
-        self.assertIn("Cita las fuentes usadas", prompt)
-        self.assertIn("no cites una fuente", prompt)
+        self.assertIn("Cita con moderacion", prompt)
+        self.assertIn("solo de las fuentes usadas", prompt)
+        self.assertIn("No escribas frases del tipo", prompt)
         self.assertIn("Tax Level", prompt)
+        self.assertIn("masa salarial", prompt)
+        self.assertIn("concepto preguntado", prompt)
+        self.assertIn("no confundas acuerdos historicos", prompt)
 
     def test_retrieve_context_uses_glossary_without_embedding_call(self) -> None:
         old_embed_text = rag_core.embed_text
@@ -809,6 +898,7 @@ class RagCoreTests(unittest.TestCase):
                     top_k=4,
                     db_path=db_path,
                     embedding_model="test-embed",
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
@@ -819,6 +909,7 @@ class RagCoreTests(unittest.TestCase):
     def test_retrieve_context_keeps_document_search_for_document_questions(self) -> None:
         old_embed_text = rag_core.embed_text
         old_find_definition_context = rag_core.find_definition_context
+        old_translate = rag_core.translate_to_english_for_retrieval
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "rag.db"
@@ -850,16 +941,19 @@ class RagCoreTests(unittest.TestCase):
             rag_core.embed_text = (
                 lambda text, model=DEFAULT_EMBED_MODEL, task_type=None: [1.0, 0.0]
             )
+            rag_core.translate_to_english_for_retrieval = lambda text, model=DEFAULT_EMBED_MODEL: text
             try:
                 result = rag_core.retrieve_context(
                     "Que dice el CBA sobre qualifying offer?",
                     top_k=5,
                     db_path=db_path,
                     embedding_model="test-embed",
+                    vector_backend="sqlite",
                 )
             finally:
                 rag_core.embed_text = old_embed_text
                 rag_core.find_definition_context = old_find_definition_context
+                rag_core.translate_to_english_for_retrieval = old_translate
 
         self.assertEqual(result.contexts[0].source_file, "CBA_removed.pdf")
         self.assertFalse(
@@ -909,6 +1003,7 @@ class RagCoreTests(unittest.TestCase):
                         source="cba",
                         db_path=db_path,
                         embedding_model="other-embed",
+                        vector_backend="sqlite",
                     )
             finally:
                 rag_core.embed_text = old_embed_text

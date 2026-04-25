@@ -8,6 +8,7 @@ const statusLine = document.querySelector("#statusLine");
 const retrievalLine = document.querySelector("#retrievalLine");
 const indexStats = document.querySelector("#indexStats");
 const modeSelect = document.querySelector("#modeSelect");
+const profileSelect = document.querySelector("#profileSelect");
 const sourceSelect = document.querySelector("#sourceSelect");
 const topKInput = document.querySelector("#topKInput");
 const chunkInput = document.querySelector("#chunkInput");
@@ -15,6 +16,51 @@ const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
 const rerankInput = document.querySelector("#rerankInput");
 const themeToggle = document.querySelector("#themeToggle");
+
+const PROFILE_PRESETS = {
+  fast: {
+    model: "qwen2.5:3b-instruct",
+    topK: 1,
+    maxChunkChars: 320,
+    maxPredict: 120,
+    numCtx: 1024,
+    rerank: false,
+  },
+  normal: {
+    model: "gemma3:4b",
+    topK: 3,
+    maxChunkChars: 520,
+    maxPredict: 280,
+    numCtx: 2048,
+    rerank: false,
+  },
+  precise: {
+    model: "gemma3:4b",
+    topK: 5,
+    maxChunkChars: 780,
+    maxPredict: 560,
+    numCtx: 3072,
+    rerank: false,
+  },
+};
+
+function activeProfile() {
+  return PROFILE_PRESETS[profileSelect.value] ?? PROFILE_PRESETS.normal;
+}
+
+function selectModelIfAvailable(modelName) {
+  if ([...modelInput.options].some((option) => option.value === modelName)) {
+    modelInput.value = modelName;
+  }
+}
+
+function applyProfile() {
+  const profile = activeProfile();
+  topKInput.value = profile.topK;
+  chunkInput.value = profile.maxChunkChars;
+  rerankInput.checked = profile.rerank;
+  selectModelIfAvailable(profile.model);
+}
 
 function applyTheme(theme) {
   const isDark = theme === "dark";
@@ -147,9 +193,8 @@ function renderStatus(data) {
   const qdrantCount = data.qdrant_count ?? 0;
   const documentCount = data.document_count ?? 0;
   const backend = data.vector_backend === "qdrant" ? "Qdrant" : "SQLite";
-  const visibleChunks = data.vector_backend === "qdrant" && data.qdrant_count != null
-    ? qdrantCount
-    : chunkCount;
+  const usingQdrant = data.vector_backend === "qdrant" && data.qdrant_count != null;
+  const visibleChunks = usingQdrant ? qdrantCount : chunkCount;
   statusLine.textContent = `Indice: ${backend} (${visibleChunks} chunks)`;
   indexStats.replaceChildren();
 
@@ -160,10 +205,40 @@ function renderStatus(data) {
 
   const local = document.createElement("div");
   local.className = "stat-line";
-  local.innerHTML = `<strong>${documentCount} docs SQLite</strong><span>${chunkCount} chunks</span>`;
+  local.innerHTML = usingQdrant
+    ? `<strong>${documentCount} docs metadata</strong><span>SQLite respaldo</span>`
+    : `<strong>${documentCount} docs SQLite</strong><span>${chunkCount} chunks</span>`;
   indexStats.appendChild(local);
 
-  for (const source of data.sources ?? []) {
+  const runtime = data.ollama_runtime ?? {};
+  const acceleration = data.acceleration ?? {};
+  const accel = document.createElement("div");
+  accel.className = "stat-line runtime-line";
+  const accelTitle = document.createElement("strong");
+  accelTitle.textContent = "Aceleracion";
+  const accelMode = document.createElement("span");
+  accelMode.textContent = acceleration.safe_mode ? "Auto seguro" : `num_gpu=${acceleration.configured_num_gpu}`;
+  const accelNote = document.createElement("small");
+  accelNote.textContent = acceleration.summary ?? "Ollama en configuracion local";
+  accel.append(accelTitle, accelMode, accelNote);
+  indexStats.appendChild(accel);
+
+  const params = document.createElement("div");
+  params.className = "stat-line runtime-line";
+  const paramsTitle = document.createElement("strong");
+  paramsTitle.textContent = "Ollama";
+  const paramsThreads = document.createElement("span");
+  paramsThreads.textContent = `${runtime.num_thread ?? "-"} hilos`;
+  const paramsNote = document.createElement("small");
+  const translationMode = runtime.query_translation ? "trad ON" : "trad OFF";
+  paramsNote.textContent = `ctx ${runtime.num_ctx ?? "-"} · salida ${runtime.num_predict ?? "-"} · keep ${runtime.keep_alive ?? "-"} · ${translationMode}`;
+  params.append(paramsTitle, paramsThreads, paramsNote);
+  indexStats.appendChild(params);
+
+  const sourceRows = usingQdrant && data.qdrant_sources?.length
+    ? data.qdrant_sources
+    : data.sources ?? [];
+  for (const source of sourceRows) {
     const row = document.createElement("div");
     row.className = "source-chip";
     const name = document.createElement("strong");
@@ -210,18 +285,24 @@ async function loadModels() {
       data.active_embedding_model || "google:auto-free",
       false,
     );
+    applyProfile();
   } catch (error) {
     // Static fallback options in the HTML are enough when Ollama is offline.
+    applyProfile();
   }
 }
 
 function payloadFor(question) {
+  const profile = activeProfile();
   return {
     question,
     mode: modeSelect.value,
+    responseProfile: profileSelect.value,
     source: sourceSelect.value,
     topK: Number(topKInput.value),
     maxChunkChars: Number(chunkInput.value),
+    maxPredict: profile.maxPredict,
+    numCtx: profile.numCtx,
     model: modelInput.value.trim(),
     embeddingModel: embeddingInput.value.trim(),
     enableRerank: modeSelect.value !== "context" && rerankInput.checked,
@@ -341,6 +422,10 @@ clearButton.addEventListener("click", () => {
   addMessage("assistant", "Listo.");
 });
 
+profileSelect.addEventListener("change", () => {
+  applyProfile();
+});
+
 themeToggle.addEventListener("click", () => {
   const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("rag-theme", nextTheme);
@@ -355,5 +440,6 @@ document.querySelectorAll("[data-prompt]").forEach((button) => {
 });
 
 applyTheme(initialTheme());
+applyProfile();
 loadStatus();
 loadModels();

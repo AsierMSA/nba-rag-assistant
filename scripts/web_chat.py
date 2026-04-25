@@ -6,8 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
-import os
-import subprocess
 import sys
 import time
 from http import HTTPStatus
@@ -29,119 +27,87 @@ from rag_core import (  # noqa: E402
     answer_with_context_stream,
     compress_chunk_for_question,
     index_stats,
+    local_acceleration_status,
     model_catalog,
+    ollama_runtime_config,
     qdrant_count,
     qdrant_ensure_payload_indexes,
     qdrant_is_available,
+    qdrant_source_stats,
     retrieve_context,
     resolve_vector_backend,
 )
+from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE  # noqa: E402
+
+STATUS_CACHE_SECONDS = 3.0
+_STATUS_CACHE: tuple[float, dict] | None = None
 
 
-QDRANT_BIN = PROJECT_ROOT / "tools" / "qdrant" / "bin" / "qdrant"
-QDRANT_STORAGE = PROJECT_ROOT / "data" / "qdrant"
-QDRANT_LOG = PROJECT_ROOT / "data" / "qdrant-web.log"
-
-
-class ManagedQdrant:
-    def __init__(self) -> None:
-        self.process: subprocess.Popen | None = None
-        self.log_file = None
-
-    @property
-    def started_here(self) -> bool:
-        return self.process is not None
-
-    def start(self) -> None:
-        if qdrant_is_available(timeout=0.2):
+def start_qdrant_for_web() -> ManagedQdrant:
+    managed_qdrant = ManagedQdrant(qdrant_is_available)
+    was_available = qdrant_is_available(timeout=0.2)
+    if managed_qdrant.start():
+        if was_available:
             print(f"Qdrant disponible en {QDRANT_URL}")
-            self.ensure_fast_filters()
-            return
-        if not self.should_autostart():
+        else:
             print(
-                f"Qdrant no esta disponible en {QDRANT_URL}. "
-                "La web seguira usando SQLite si existe indice local."
+                f"Qdrant arrancado en {QDRANT_URL} "
+                f"(storage={QDRANT_STORAGE}, log={QDRANT_LOG})"
             )
-            return
-
-        QDRANT_STORAGE.mkdir(parents=True, exist_ok=True)
-        QDRANT_LOG.parent.mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        env.setdefault("QDRANT__STORAGE__STORAGE_PATH", str(QDRANT_STORAGE))
-        self.log_file = QDRANT_LOG.open("ab")
-        self.process = subprocess.Popen(
-            [str(QDRANT_BIN), "--disable-telemetry"],
-            cwd=PROJECT_ROOT,
-            env=env,
-            stdout=self.log_file,
-            stderr=subprocess.STDOUT,
-        )
-        for _ in range(40):
-            if qdrant_is_available(timeout=0.25):
-                print(
-                    f"Qdrant arrancado en {QDRANT_URL} "
-                    f"(storage={QDRANT_STORAGE}, log={QDRANT_LOG})"
-                )
-                self.ensure_fast_filters()
-                return
-            if self.process.poll() is not None:
-                break
-            time.sleep(0.25)
-        print(
-            "No se pudo arrancar Qdrant automaticamente. "
-            f"Revisa el log: {QDRANT_LOG}"
-        )
-
-    def should_autostart(self) -> bool:
-        if not QDRANT_BIN.exists():
-            return False
-        normalized_url = QDRANT_URL.rstrip("/")
-        return normalized_url in {
-            "http://127.0.0.1:6333",
-            "http://localhost:6333",
-        }
-
-    def ensure_fast_filters(self) -> None:
         try:
             qdrant_ensure_payload_indexes(collection=QDRANT_COLLECTION)
         except Exception as exc:  # noqa: BLE001
             print(f"No se pudieron preparar indices Qdrant: {exc}")
-
-    def stop(self) -> None:
-        if self.process and self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        if self.log_file:
-            self.log_file.close()
+    else:
+        print(
+            f"Qdrant no esta disponible en {QDRANT_URL}. "
+            "La web seguira usando SQLite si existe indice local."
+        )
+    return managed_qdrant
 
 
 def runtime_status() -> dict:
+    global _STATUS_CACHE
+    now = time.monotonic()
+    if _STATUS_CACHE and now - _STATUS_CACHE[0] <= STATUS_CACHE_SECONDS:
+        return dict(_STATUS_CACHE[1])
+
     status = index_stats()
     qdrant_available = qdrant_is_available(timeout=0.2)
     status.update(
         {
-            "vector_backend": resolve_vector_backend("auto"),
+            "vector_backend": resolve_vector_backend(),
             "qdrant_available": qdrant_available,
             "qdrant_url": QDRANT_URL,
             "qdrant_collection": QDRANT_COLLECTION,
             "qdrant_count": None,
+            "qdrant_sources": [],
+            "ollama_runtime": ollama_runtime_config(),
+            "acceleration": local_acceleration_status(),
         }
     )
     if qdrant_available:
         try:
             status["qdrant_count"] = qdrant_count(collection=QDRANT_COLLECTION)
+            status["qdrant_sources"] = qdrant_source_stats(collection=QDRANT_COLLECTION)
         except Exception:
             status["qdrant_count"] = None
+            status["qdrant_sources"] = []
+    _STATUS_CACHE = (now, dict(status))
     return status
 
 
 def bounded_int(value: object, default: int, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def bounded_float(value: object, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)
     except (TypeError, ValueError):
         return default
     return max(minimum, min(maximum, parsed))
@@ -201,9 +167,13 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 raise RagError("Escribe una pregunta antes de consultar.")
 
             mode = str(payload.get("mode", "answer"))
+            response_profile = str(payload.get("responseProfile", "normal")).strip() or "normal"
             source = str(payload.get("source", "auto"))
             top_k = bounded_int(payload.get("topK"), 5, 1, 10)
             max_chunk_chars = bounded_int(payload.get("maxChunkChars"), 450, 160, 1400)
+            max_predict = bounded_int(payload.get("maxPredict"), 360, 64, 2048)
+            num_ctx = bounded_int(payload.get("numCtx"), 2048, 512, 8192)
+            temperature = bounded_float(payload.get("temperature"), 0.1, 0.0, 1.0)
             model = str(payload.get("model") or DEFAULT_CHAT_MODEL).strip()
             embedding_model = str(
                 payload.get("embeddingModel") or DEFAULT_EMBED_MODEL
@@ -218,6 +188,11 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 "use_mmr": use_mmr,
                 "enable_llm_rerank": enable_rerank,
                 "rerank_model": rerank_model,
+            }
+            generation_overrides = {
+                "num_ctx": num_ctx,
+                "num_predict": max_predict,
+                "temperature": temperature,
             }
             if mmr_lambda_raw is not None:
                 try:
@@ -268,9 +243,11 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 {
                     "type": "meta",
                     "mode": mode,
+                    "response_profile": response_profile,
                     "source_preference": source_preference,
                     "retrieval_question": retrieval_question,
                     "total_chunks": total_chunks,
+                    "generation": generation_overrides,
                     "contexts": [
                         chunk_to_dict(index, question, chunk, max_chunk_chars)
                         for index, chunk in enumerate(contexts, start=1)
@@ -290,6 +267,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 model=model,
                 max_chunk_chars=max_chunk_chars,
                 retrieval_question=retrieval_question,
+                generation_overrides=generation_overrides,
             ):
                 self.write_event({"type": "token", "token": token})
             self.write_event(
@@ -356,11 +334,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    managed_qdrant = ManagedQdrant()
-    managed_qdrant.start()
+    managed_qdrant = start_qdrant_for_web()
     server = ThreadingHTTPServer((args.host, args.port), RagWebHandler)
     url = f"http://{args.host}:{args.port}"
-    print(f"UI RAG disponible en {url} (backend={resolve_vector_backend('auto')})")
+    print(f"UI RAG disponible en {url} (backend={resolve_vector_backend()})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

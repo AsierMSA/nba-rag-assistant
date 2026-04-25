@@ -15,12 +15,16 @@ if str(SRC_DIR) not in sys.path:
 from rag_core import (  # noqa: E402
     DEFAULT_CHAT_MODEL,
     DEFAULT_EMBED_MODEL,
+    DEFAULT_VECTOR_BACKEND,
+    QDRANT_URL,
     RagError,
     answer_with_context,
     answer_with_context_stream,
     compress_chunk_for_question,
     retrieve_context,
+    qdrant_is_available,
 )
+from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG  # noqa: E402
 
 
 def build_preview(question: str, content: str, width: int = 220) -> str:
@@ -43,6 +47,17 @@ def main() -> int:
         choices=["auto", "rules", "cba"],
         default="auto",
         help="Fuente preferida para recuperar contexto. Por defecto: auto",
+    )
+    parser.add_argument(
+        "--vector-backend",
+        choices=["auto", "sqlite", "qdrant"],
+        default=DEFAULT_VECTOR_BACKEND,
+        help=f"Backend vectorial. Por defecto: {DEFAULT_VECTOR_BACKEND}",
+    )
+    parser.add_argument(
+        "--no-qdrant-autostart",
+        action="store_true",
+        help="No arranca Qdrant automaticamente si el backend configurado lo necesita.",
     )
     parser.add_argument(
         "--no-stream",
@@ -116,7 +131,15 @@ def main() -> int:
     if args.preselect is not None and args.preselect <= 0:
         parser.error("--preselect debe ser mayor que cero")
 
+    managed_qdrant: ManagedQdrant | None = None
     try:
+        if args.vector_backend == "qdrant" and not args.no_qdrant_autostart:
+            managed_qdrant = ManagedQdrant(qdrant_is_available)
+            if not managed_qdrant.start():
+                raise RagError(
+                    f"Qdrant no esta disponible en {QDRANT_URL}. "
+                    f"Revisa el log en {QDRANT_LOG} o usa --vector-backend sqlite."
+                )
         extra_kwargs: dict = {
             "use_mmr": not args.no_mmr,
             "enable_llm_rerank": bool(args.rerank and not args.no_rerank),
@@ -132,11 +155,15 @@ def main() -> int:
             source=args.source,
             embedding_model=args.embedding_model,
             max_chunk_chars=args.max_chunk_chars,
+            vector_backend=args.vector_backend,
             **extra_kwargs,
         )
     except RagError as exc:
         print(f"Error al recuperar contexto: {exc}")
         return 1
+    finally:
+        if managed_qdrant and managed_qdrant.started_here:
+            managed_qdrant.stop()
 
     print("Contexto recuperado:")
     if result.source_preference:

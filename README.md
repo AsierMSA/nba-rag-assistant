@@ -11,18 +11,26 @@ ejecutado con Ollama y un MVP inicial de RAG sobre PDFs normativos de la NBA.
 
 ```text
 nba-rag-assistant/
-├── README.md
-├── .gitignore
+├── assets/
+│   └── branding/
+├── config/
+│   ├── env.example
+│   └── pyrightconfig.json
 ├── data/
 ├── docs/
+│   └── tfm/
+│       └── EXPLICACION_TFM.md
 ├── src/
+│   └── ragcore/
 ├── tests/
-└── scripts/
+├── scripts/
     ├── ask_docs.py
     ├── ingest_docs.py
+    ├── migrate_sqlite_to_qdrant.py
     ├── ollama_chat.py
     ├── ollama_prompt.py
     └── ollama_status.py
+└── web/
 ```
 
 ## Requisitos
@@ -39,7 +47,7 @@ nba-rag-assistant/
 Configurar Gemini una vez:
 
 ```bash
-cp .env.example .env
+cp config/env.example .env
 ```
 
 Edita `.env` y deja la clave asi:
@@ -154,6 +162,7 @@ Exporta estas variables (puedes ponerlas en tu `.env`):
 ```bash
 QDRANT_URL="http://127.0.0.1:6333"
 QDRANT_COLLECTION="nba_chunks"
+RAG_VECTOR_BACKEND="qdrant"
 ```
 
 ### 3) Migrar tu índice actual de SQLite a Qdrant (sin re-embeddings)
@@ -172,8 +181,9 @@ python3 scripts/ingest_docs.py --vector-backend qdrant
 
 ### 5) Consultar usando Qdrant
 
-Por defecto, `retrieve_context()` usa Qdrant si esta disponible; si no, cae a
-SQLite. Si exportas `QDRANT_URL`, `vector_backend=auto` tambien lo prioriza.
+Por defecto, el proyecto esta pensado para usar Qdrant como backend principal
+si `RAG_VECTOR_BACKEND=qdrant` esta en `.env`. SQLite queda como respaldo simple
+para tests o pruebas puntuales.
 
 Hacer preguntas sobre la normativa cargada:
 
@@ -223,6 +233,46 @@ de chat y embeddings desde desplegables. El toggle `Rerank LLM` esta apagado
 por defecto; activarlo puede mejorar el orden de fuentes, pero aumenta la
 latencia en CPU.
 
+Perfiles recomendados de respuesta:
+
+- **Rapida**: modelo ligero, menos fuentes y salida corta. Ideal para preguntas
+  directas.
+- **Normal**: equilibrio entre foco y detalle. Recomendado para uso diario.
+- **Precisa**: mas contexto y salida mas amplia. Util para comparaciones o
+  preguntas legales con varias condiciones.
+
+Los perfiles ajustan `top-k`, contexto, modelo sugerido y limite de salida por
+consulta sin cambiar tu `.env`.
+
+## Rendimiento local y GPU
+
+El proyecto deja Ollama en modo seguro por defecto: no fuerza GPU ni drivers.
+Si el sistema tiene `/dev/dri/renderD*` y una iGPU Intel/AMD/NVIDIA, la UI web
+muestra un bloque **Aceleracion** con el diagnostico local. En equipos con iGPU
+Intel, Ollama solo usara GPU si tu instalacion/backend lo soporta; si no, seguira
+por CPU sin romper nada.
+
+Variables opcionales para `.env`:
+
+```env
+RAG_OLLAMA_NUM_THREADS=12
+RAG_OLLAMA_NUM_CTX=2048
+RAG_OLLAMA_NUM_PREDICT=512
+RAG_OLLAMA_KEEP_ALIVE=5m
+RAG_ENABLE_QUERY_TRANSLATION=0
+# Avanzado: dejar comentado mantiene autodeteccion segura.
+# RAG_OLLAMA_NUM_GPU=999
+```
+
+Consejos practicos:
+
+- Baja `RAG_OLLAMA_NUM_THREADS` a `8` si notas el escritorio pesado mientras responde.
+- Baja `RAG_OLLAMA_NUM_PREDICT` a `256` para respuestas mas cortas y rapidas.
+- Mantener `Rerank LLM` apagado ahorra una llamada extra al modelo.
+- Mantener `RAG_ENABLE_QUERY_TRANSLATION=0` evita una llamada previa de traduccion
+  a Ollama; las consultas usan expansion bilingue determinista.
+- Para comprobar uso real de iGPU Intel durante una respuesta: `intel_gpu_top`.
+
 ## Optimizaciones recientes
 
 - La logica de recuperacion vive ahora en `retrieve_context`, compartida por CLI
@@ -232,6 +282,10 @@ latencia en CPU.
 - La ingesta solicita embeddings por lotes a Ollama usando `--batch-size`,
   reduciendo llamadas HTTP frente a la version chunk a chunk.
 - La UI usa streaming local para mostrar la respuesta mientras se genera.
+- Ollama recibe parametros de runtime desde `.env` y expone diagnostico de
+  aceleracion local en la UI.
+- La UI incluye perfiles Rapida/Normal/Precisa y muestra conteos reales de
+  Qdrant por documento cuando el backend vectorial esta activo.
 
 ## Tests
 
@@ -239,6 +293,18 @@ Pruebas unitarias del core RAG sin depender de Ollama:
 
 ```bash
 python3 -m unittest discover -s tests
+```
+
+Evaluacion rapida de recuperacion contra Qdrant:
+
+```bash
+python3 scripts/evaluate_retrieval.py
+```
+
+Chequeo de tipos con la configuracion movida a `config/`:
+
+```bash
+pyright -p config/pyrightconfig.json
 ```
 
 ## Siguiente paso recomendado

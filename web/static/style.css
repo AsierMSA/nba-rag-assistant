@@ -253,9 +253,15 @@ button:focus-visible {
 }
 
 .stat-line span,
+.stat-line small,
 .source-chip span,
 .source-chip small {
   color: var(--muted);
+}
+
+.runtime-line small {
+  grid-column: 1 / -1;
+  line-height: 1.35;
 }
 
 .source-chip small {

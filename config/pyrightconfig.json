@@ -1,0 +1,10 @@
+{
+  "include": [
+    "../scripts",
+    "../src",
+    "../tests"
+  ],
+  "extraPaths": [
+    "../src"
+  ]
+}
