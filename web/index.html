@@ -17,9 +17,19 @@
             alt="NBA"
           >
           <div>
-            <h1>RAG</h1>
+            <h1>NBA RAG</h1>
             <p id="statusLine">Indice: cargando</p>
           </div>
+        </div>
+
+        <div class="preset-panel" aria-label="Perfiles de respuesta">
+          <label for="profileSelect">Velocidad</label>
+          <select id="profileSelect">
+            <option value="fast">Rapida</option>
+            <option value="normal" selected>Normal</option>
+            <option value="precise">Precisa</option>
+          </select>
+          <p id="profileHint">Equilibrio entre precision y detalle.</p>
         </div>
 
         <div class="control-group">
@@ -27,16 +37,7 @@
           <select id="modeSelect">
             <option value="answer">Responder</option>
             <option value="context">Solo fuentes</option>
-            <option value="compare">Comparar</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <label for="profileSelect">Perfil</label>
-          <select id="profileSelect">
-            <option value="fast">Rapida</option>
-            <option value="normal" selected>Normal</option>
-            <option value="precise">Precisa</option>
+            <option value="compare">Comparar reglas/CBA</option>
           </select>
         </div>
 
@@ -49,47 +50,52 @@
           </select>
         </div>
 
-        <div class="control-row">
-          <label for="topKInput">Top K</label>
-          <input id="topKInput" type="number" min="1" max="10" value="5">
-        </div>
-
-        <div class="control-row">
-          <label for="chunkInput">Contexto</label>
-          <input id="chunkInput" type="number" min="160" max="1400" step="20" value="450">
-        </div>
-
         <div class="control-group">
           <label for="modelInput">Modelo chat</label>
           <select id="modelInput">
+            <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
             <option value="qwen2.5:3b-instruct">qwen2.5:3b-instruct</option>
-            <option value="qwen2.5:7b">qwen2.5:7b</option>
             <option value="gemma3:4b">gemma3:4b</option>
-            <option value="deepseek-r1:8b">deepseek-r1:8b</option>
           </select>
         </div>
 
-        <div class="control-group">
-          <label for="embeddingInput">Embeddings</label>
-          <select id="embeddingInput">
-            <option value="google:auto-free">google:auto-free</option>
-            <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
-            <option value="bge-m3">bge-m3</option>
-            <option value="nomic-embed-text">nomic-embed-text</option>
-            <option value="mxbai-embed-large">mxbai-embed-large</option>
-            <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
-          </select>
-        </div>
+        <details class="advanced-panel">
+          <summary>Opciones avanzadas</summary>
+          <div class="control-row">
+            <label for="topKInput">Fuentes</label>
+            <input id="topKInput" type="number" min="1" max="10" value="5">
+          </div>
 
-        <label class="check-row" for="rerankInput">
-          <input id="rerankInput" type="checkbox">
-          <span>Rerank LLM</span>
-        </label>
+          <div class="control-row">
+            <label for="chunkInput">Contexto</label>
+            <input id="chunkInput" type="number" min="160" max="1400" step="20" value="450">
+          </div>
+
+          <div class="control-group">
+            <label for="embeddingInput">Embeddings</label>
+            <select id="embeddingInput">
+              <option value="google:auto-free">google:auto-free</option>
+              <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
+              <option value="bge-m3">bge-m3</option>
+              <option value="nomic-embed-text">nomic-embed-text</option>
+              <option value="mxbai-embed-large">mxbai-embed-large</option>
+              <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
+            </select>
+          </div>
+
+          <label class="check-row" for="rerankInput">
+            <input id="rerankInput" type="checkbox">
+            <span>Rerank LLM</span>
+          </label>
+        </details>
 
         <div class="quick-actions" aria-label="Preguntas rapidas">
           <button type="button" data-prompt="Que es una violacion de pasos segun las reglas NBA?">Pasos</button>
           <button type="button" data-prompt="Que dice el CBA sobre el salary cap?">Salary cap</button>
           <button type="button" data-prompt="Compara luxury tax y salary cap en el CBA.">Luxury tax</button>
+          <button type="button" data-prompt="Que pasa si un equipo excede el limite salarial?">Exceso cap</button>
+          <button type="button" data-prompt="A que se refiere el CBA con bargain?">Bargain</button>
+          <button type="button" data-prompt="El CBA que tengo esta vigente?">CBA vigente</button>
         </div>
 
         <div class="index-panel">
@@ -118,14 +124,14 @@
               </span>
               <span class="theme-toggle-label">Noche</span>
             </button>
-            <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">x</button>
+            <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">×</button>
           </div>
         </header>
 
         <div id="chatLog" class="chat-log" aria-live="polite">
           <article class="message assistant">
             <div class="message-body">
-              Listo.
+              Listo. Pregunta por reglas NBA o CBA y te doy una respuesta con fuentes verificables.
             </div>
           </article>
         </div>

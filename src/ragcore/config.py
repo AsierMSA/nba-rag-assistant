@@ -80,10 +80,10 @@ QDRANT_URL = QDRANT_URL_ENV or "http://127.0.0.1:6333"
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "").strip() or "nba_chunks"
 SUGGESTED_CHAT_MODELS = (
     DEFAULT_CHAT_MODEL,
+    "qwen2.5:1.5b",
     "llama3.2:3b",
-    "qwen2.5:7b",
-    "gemma3:4b",
     "gemma3:1b",
+    "gemma3:4b",
     "deepseek-r1:8b",
 )
 SUGGESTED_EMBED_MODELS = (
@@ -145,8 +145,8 @@ TRANSLATION_GENERATION_OPTIONS = {
 RESPONSE_PROFILES = {
     "fast": {
         "label": "Rapida",
-        "model": DEFAULT_CHAT_MODEL,
-        "top_k": 1,
+        "model": "qwen2.5:1.5b",
+        "top_k": 2,
         "max_chunk_chars": 320,
         "num_ctx": 1024,
         "num_predict": 120,

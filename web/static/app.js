@@ -16,15 +16,17 @@ const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
 const rerankInput = document.querySelector("#rerankInput");
 const themeToggle = document.querySelector("#themeToggle");
+const profileHint = document.querySelector("#profileHint");
 
 const PROFILE_PRESETS = {
   fast: {
-    model: "qwen2.5:3b-instruct",
-    topK: 1,
+    model: "qwen2.5:1.5b",
+    topK: 2,
     maxChunkChars: 320,
     maxPredict: 120,
     numCtx: 1024,
     rerank: false,
+    hint: "Respuesta corta y rapida con el modelo ligero.",
   },
   normal: {
     model: "gemma3:4b",
@@ -33,6 +35,7 @@ const PROFILE_PRESETS = {
     maxPredict: 280,
     numCtx: 2048,
     rerank: false,
+    hint: "Equilibrio entre precision, contexto y tiempo.",
   },
   precise: {
     model: "gemma3:4b",
@@ -41,6 +44,7 @@ const PROFILE_PRESETS = {
     maxPredict: 560,
     numCtx: 3072,
     rerank: false,
+    hint: "Mas fuentes y contexto para preguntas complejas.",
   },
 };
 
@@ -60,6 +64,7 @@ function applyProfile() {
   chunkInput.value = profile.maxChunkChars;
   rerankInput.checked = profile.rerank;
   selectModelIfAvailable(profile.model);
+  if (profileHint) profileHint.textContent = profile.hint;
 }
 
 function applyTheme(theme) {
@@ -149,18 +154,24 @@ function formatDuration(seconds) {
   return `${rounded} ${rounded === 1 ? "segundo" : "segundos"}`;
 }
 
-function renderAnswerFooter(body, contexts = [], elapsedSeconds = 0) {
+function renderAnswerFooter(body, contexts = [], timings = {}) {
   const article = body.messageArticle || body.closest(".message");
   if (!article || article.querySelector(".answer-footer")) {
     return;
   }
 
+  const elapsedSeconds = timings.elapsed_seconds ?? 0;
+  const retrievalSeconds = timings.retrieval_seconds ?? null;
+  const generationSeconds = timings.generation_seconds ?? null;
   const footer = document.createElement("footer");
   footer.className = "answer-footer";
 
   const timing = document.createElement("div");
   timing.className = "answer-timing";
-  timing.textContent = `Pensado en ${formatDuration(elapsedSeconds)}`;
+  const timingParts = [`Total ${formatDuration(elapsedSeconds)}`];
+  if (retrievalSeconds !== null) timingParts.push(`busqueda ${formatDuration(retrievalSeconds)}`);
+  if (generationSeconds !== null) timingParts.push(`respuesta ${formatDuration(generationSeconds)}`);
+  timing.textContent = timingParts.join(" · ");
   footer.appendChild(timing);
 
   const sourceList = document.createElement("div");
@@ -311,7 +322,9 @@ function payloadFor(question) {
 
 function updateMeta(meta) {
   const source = meta.source_preference || "auto";
-  retrievalLine.textContent = `${source} - ${meta.total_chunks} chunks`;
+  const model = meta.model ? ` · ${meta.model}` : "";
+  const retrieval = meta.retrieval_seconds != null ? ` · busqueda ${formatDuration(meta.retrieval_seconds)}` : "";
+  retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${model}${retrieval}`;
   renderSources(meta.contexts);
 }
 
@@ -375,13 +388,13 @@ async function ask(question) {
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
-            event.elapsed_seconds ?? 0,
+            event,
           );
         } else if (event.type === "done") {
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
-            event.elapsed_seconds ?? 0,
+            event,
           );
         }
       }
@@ -419,7 +432,7 @@ clearButton.addEventListener("click", () => {
   const sourceContainer = document.getElementById("sourceContainer");
   if (sourceContainer) sourceContainer.style.display = "none";
   retrievalLine.textContent = "Sesion local";
-  addMessage("assistant", "Listo.");
+  addMessage("assistant", "Listo. Pregunta por reglas NBA o CBA y te doy una respuesta con fuentes verificables.");
 });
 
 profileSelect.addEventListener("change", () => {

@@ -201,6 +201,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
                     raise RagError("mmrLambda debe ser un numero entre 0 y 1.")
                 extra_kwargs["mmr_lambda"] = mmr_lambda
 
+            retrieval_started_at = time.perf_counter()
             if mode == "compare":
                 first = retrieve_context(
                     question,
@@ -238,6 +239,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 source_preference = result.source_preference
                 retrieval_question = result.retrieval_question
                 total_chunks = result.total_chunks
+            retrieval_elapsed = time.perf_counter() - retrieval_started_at
 
             self.write_event(
                 {
@@ -247,6 +249,8 @@ class RagWebHandler(BaseHTTPRequestHandler):
                     "source_preference": source_preference,
                     "retrieval_question": retrieval_question,
                     "total_chunks": total_chunks,
+                    "retrieval_seconds": retrieval_elapsed,
+                    "model": model,
                     "generation": generation_overrides,
                     "contexts": [
                         chunk_to_dict(index, question, chunk, max_chunk_chars)
@@ -257,10 +261,16 @@ class RagWebHandler(BaseHTTPRequestHandler):
 
             if mode == "context":
                 self.write_event(
-                    {"type": "done", "elapsed_seconds": time.perf_counter() - started_at}
+                    {
+                        "type": "done",
+                        "elapsed_seconds": time.perf_counter() - started_at,
+                        "retrieval_seconds": retrieval_elapsed,
+                        "generation_seconds": 0.0,
+                    }
                 )
                 return
 
+            generation_started_at = time.perf_counter()
             for token in answer_with_context_stream(
                 question,
                 contexts=contexts,
@@ -271,7 +281,12 @@ class RagWebHandler(BaseHTTPRequestHandler):
             ):
                 self.write_event({"type": "token", "token": token})
             self.write_event(
-                {"type": "done", "elapsed_seconds": time.perf_counter() - started_at}
+                {
+                    "type": "done",
+                    "elapsed_seconds": time.perf_counter() - started_at,
+                    "retrieval_seconds": retrieval_elapsed,
+                    "generation_seconds": time.perf_counter() - generation_started_at,
+                }
             )
         except Exception as exc:  # noqa: BLE001
             self.write_event(

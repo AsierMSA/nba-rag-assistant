@@ -37,7 +37,8 @@ nba-rag-assistant/
 
 - Python 3.10 o superior
 - Ollama ejecutandose en `http://127.0.0.1:11434`
-- Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct` y `llama3.1`
+- Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct`;
+  el modo rapido usa `qwen2.5:1.5b`
 - `GEMINI_API_KEY` para usar embeddings de Google en free tier (recomendado)
 - Modelo de embeddings local disponible, por ejemplo `bge-m3` o `nomic-embed-text` (fallback)
 - `pdftotext` disponible en el sistema

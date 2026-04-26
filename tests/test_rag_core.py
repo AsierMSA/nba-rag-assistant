@@ -854,7 +854,7 @@ class RagCoreTests(unittest.TestCase):
         )
 
         self.assertIn("Cita con moderacion", prompt)
-        self.assertIn("solo de las fuentes usadas", prompt)
+        self.assertIn("la interfaz ya muestra las fuentes", prompt)
         self.assertIn("No escribas frases del tipo", prompt)
         self.assertIn("Tax Level", prompt)
         self.assertIn("masa salarial", prompt)

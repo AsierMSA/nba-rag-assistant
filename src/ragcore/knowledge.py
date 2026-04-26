@@ -118,6 +118,10 @@ CBA_DEFINITION_ALIASES = {
     "actual cba": ["current Agreement", "Agreement", "entered into as of June 28, 2023"],
     "current cba": ["current Agreement", "Agreement", "entered into as of June 28, 2023"],
     "new cba": ["current Agreement", "Agreement", "entered into as of June 28, 2023"],
+    "bargain": ["collective bargaining", "collective bargaining agreement", "bargaining process"],
+    "bargaining": ["collective bargaining", "collective bargaining agreement", "bargaining process"],
+    "negociacion colectiva": ["collective bargaining", "collective bargaining agreement"],
+    "negociación colectiva": ["collective bargaining", "collective bargaining agreement"],
 }
 
 RULES_DEFINITION_ALIASES = {
@@ -433,6 +437,14 @@ DOMAIN_GLOSSARY = {
         "Collective Bargaining Agreement es el nombre completo del CBA, el "
         "convenio colectivo que fija muchas reglas laborales y economicas de la NBA."
     ),
+    "bargain": (
+        "En este contexto, bargain/bargaining se refiere a la negociacion colectiva "
+        "entre la NBA y la Players Association. El CBA es el resultado de esa negociacion."
+    ),
+    "bargaining": (
+        "Bargaining significa negociacion colectiva: el proceso por el que la NBA y "
+        "la Players Association acuerdan condiciones laborales y economicas."
+    ),
     "draft": (
         "El draft de la NBA es el proceso anual por el que los equipos seleccionan "
         "jugadores elegibles, normalmente procedentes de universidad, ligas "
@@ -630,6 +642,8 @@ DOMAIN_GLOSSARY = {
 
 DOMAIN_GLOSSARY_ALIASES = {
     "convenio colectivo": ["cba", "collective bargaining agreement"],
+    "negociacion colectiva": ["bargaining", "collective bargaining"],
+    "negociación colectiva": ["bargaining", "collective bargaining"],
     "draft nba": ["draft"],
     "sorteo del draft": ["draft lottery", "lottery"],
     "loteria del draft": ["draft lottery", "lottery"],

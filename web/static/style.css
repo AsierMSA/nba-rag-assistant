@@ -134,9 +134,50 @@ button {
 
 .control-group,
 .control-row,
-.index-panel {
+.index-panel,
+.preset-panel,
+.advanced-panel {
   display: grid;
   gap: 8px;
+}
+
+.preset-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  padding: 12px;
+  box-shadow: var(--shadow-soft);
+}
+
+.preset-panel p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.advanced-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--field) 84%, var(--panel-strong));
+  padding: 10px;
+}
+
+.advanced-panel summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.advanced-panel[open] {
+  gap: 12px;
+}
+
+.advanced-panel[open] summary {
+  margin-bottom: 4px;
+  color: var(--ink);
 }
 
 .control-row {
@@ -203,7 +244,7 @@ button:focus-visible {
 
 .quick-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -298,6 +339,16 @@ button:focus-visible {
 
 .chat-topbar h2 {
   font-size: 20px;
+}
+
+.chat-topbar > div:first-child {
+  min-width: 0;
+}
+
+.chat-topbar p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .topbar-actions {

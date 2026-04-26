@@ -835,7 +835,7 @@ def ensure_source_citations(answer: str, source_count: int) -> str:
 def citation_suffix_if_missing(answer: str, source_count: int) -> str:
     if source_count <= 0 or re.search(r"\[Fuente\s+\d+\]", answer, flags=re.IGNORECASE):
         return ""
-    return "\n\nFuentes: [Fuente 1]"
+    return " [Fuente 1]"
 
 
 def build_answer_prompt(
@@ -862,6 +862,7 @@ def build_answer_prompt(
         "Reglas de respuesta:\n"
         "- Responde en espanol natural con terminologia de baloncesto en Espana "
         "('free throw'='tiro libre', 'traveling'='pasos', 'salary cap'='limite salarial').\n"
+        "- Mantén 'CBA' como CBA o convenio colectivo; no lo traduzcas como 'Acuerdo Colectivo de Trabajo'.\n"
         "- En el CBA, 'Salary Cap' y 'Team Salary' son masa salarial/salario de equipo, no ingresos/revenue.\n"
         "- En el CBA, no confundas acuerdos historicos definidos en Article I con el acuerdo vigente. "
         "Si el contexto dice que '2017 CBA' fue efectivo de 2017 a 2023 y que 'Agreement' es el acuerdo "
@@ -869,13 +870,17 @@ def build_answer_prompt(
         "- Empieza por la respuesta, no por una lista de fuentes.\n"
         "- No escribas frases del tipo '[Fuente 1] define...' o '[Fuente 2] especifica...'. "
         "Explica la idea directamente y coloca la cita al final de la frase o parrafo.\n"
+        "- Si la pregunta pide 'a que se refiere X con Y' o 'que significa Y', responde Y directamente; "
+        "no cambies el foco al documento completo.\n"
         "- Responde solo al concepto preguntado; menciona conceptos vecinos solo si son necesarios para definirlo o compararlo.\n"
-        "- Si la pregunta es directa, usa 1-2 parrafos breves. Si es comparacion, usa vinetas compactas.\n"
+        "- Si la pregunta es directa, usa maximo 2 frases. Si es comparacion, usa vinetas compactas.\n"
+        "- No repitas la misma traduccion o idea con otras palabras.\n"
+        "- Si el usuario pregunta con tono informal, mantén una respuesta clara y natural, sin sonar a informe.\n"
         "- No repitas ideas, no rellenes, no inventes. Si el contexto no lo dice claramente, dilo.\n"
         "- Cita con moderacion: normalmente basta una cita al final de cada parrafo. "
         "No cites cada frase si el mismo parrafo usa la misma evidencia.\n"
         "- Cita solo con etiquetas [Fuente N]; no copies nombres de PDF ni paginas en el cuerpo. "
-        "La ultima linea debe ser 'Fuentes:' seguida solo de las fuentes usadas.\n"
+        "No añadas una seccion final llamada 'Fuentes'; la interfaz ya muestra las fuentes.\n"
         f"{language_instruction}"
         "Trata equivalentes espanol/ingles como el mismo concepto. Prioriza PDFs sobre glosario cuando se pregunte por documentos.\n\n"
         f"{normalization_note}{equivalence_note}"
@@ -928,6 +933,12 @@ def build_equivalence_note(question: str) -> str:
             "En el CBA, interpreta 'luxury tax' como el sistema descrito mediante "
             "'Tax Level', 'tax' y la obligacion de pagar tax cuando Team Salary "
             "exceeds the Tax Level."
+        )
+    if "bargain" in lowered or "bargaining" in lowered or "negociacion colectiva" in lowered or "negociación colectiva" in lowered:
+        extra_notes.append(
+            "En el CBA, interpreta 'bargain'/'bargaining' como collective bargaining: "
+            "negociacion colectiva entre la NBA y la Players Association. "
+            "No lo traduzcas como ganga ni centres la respuesta en explicar todo el CBA."
         )
     if not target:
         if not extra_notes:
@@ -1322,6 +1333,8 @@ def extract_definition_target(question: str) -> str | None:
         r"¿?\s*what is (?:the )?(.+?)\??$",
         r"¿?\s*what is (?:an?|the )?(.+?)\??$",
         r"¿?\s*what does (?:the )?(.+?) mean\??$",
+        r"¿?\s*a\s+qu[eé]\s+se\s+refiere\s+.+?\s+con\s+(.+?)\??$",
+        r"¿?\s*qu[eé]\s+quiere\s+decir\s+.+?\s+con\s+(.+?)\??$",
         r"¿?\s*according to (?:the )?cba, what are (?:the )?(.+?)\??$",
         r"¿?\s*according to (?:the )?cba, what is (?:the )?(.+?)\??$",
         r"¿?\s*according to (?:the )?nba playing rules, what is (?:the )?(.+?)\??$",
@@ -1333,6 +1346,8 @@ def extract_definition_target(question: str) -> str | None:
         r"what is (?:the )?(.+?)\??$",
         r"what is (?:an?|the )?(.+?)\??$",
         r"what does (?:the )?(.+?) mean\??$",
+        r"a que se refiere .+? con (.+?)\??$",
+        r"que quiere decir .+? con (.+?)\??$",
         r"according to (?:the )?cba, what are (?:the )?(.+?)\??$",
         r"according to (?:the )?cba, what is (?:the )?(.+?)\??$",
         r"according to (?:the )?nba playing rules, what is (?:the )?(.+?)\??$",
