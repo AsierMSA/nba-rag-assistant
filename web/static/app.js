@@ -117,18 +117,69 @@ function setBusy(isBusy) {
   sendButton.querySelector("span:last-child").textContent = isBusy ? "Pensando" : "Enviar";
 }
 
-function renderSources(contexts = []) {
+function renderApiResults(apiResults = []) {
+  for (const result of apiResults) {
+    const card = document.createElement("article");
+    card.className = "source-card api-card";
+    const header = document.createElement("header");
+    const title = document.createElement("strong");
+    title.textContent = result.title || "NBA API";
+    const badge = document.createElement("span");
+    badge.textContent = result.cache_hit ? "Cache" : "NBA API";
+    header.append(title, badge);
+    card.appendChild(header);
+
+    const summary = document.createElement("p");
+    summary.textContent = result.error
+      ? `Error: ${result.error}`
+      : `${result.summary || result.source || "Datos de NBA Stats"}${result.cache_hit ? " · cache local" : ""}`;
+    card.appendChild(summary);
+
+    if (Array.isArray(result.rows) && result.rows.length && Array.isArray(result.fields)) {
+      const table = document.createElement("table");
+      table.className = "api-table";
+      const thead = document.createElement("thead");
+      const headerRow = document.createElement("tr");
+      for (const field of result.fields.slice(0, 7)) {
+        const th = document.createElement("th");
+        th.textContent = field;
+        headerRow.appendChild(th);
+      }
+      thead.appendChild(headerRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      for (const row of result.rows.slice(0, 6)) {
+        const tr = document.createElement("tr");
+        for (const field of result.fields.slice(0, 7)) {
+          const td = document.createElement("td");
+          td.textContent = row[field] ?? "";
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      card.appendChild(table);
+    }
+
+    sourceRail.appendChild(card);
+  }
+}
+
+function renderSources(contexts = [], apiResults = []) {
   sourceRail.replaceChildren();
   const sourceContainer = document.getElementById("sourceContainer");
   const sourceCount = document.getElementById("sourceCount");
-  if (!contexts.length) {
+  const totalItems = contexts.length + apiResults.length;
+  if (!totalItems) {
     if (sourceContainer) sourceContainer.style.display = "none";
     return;
   }
   if (sourceContainer) {
     sourceContainer.style.display = "block";
-    if (sourceCount) sourceCount.textContent = contexts.length;
+    if (sourceCount) sourceCount.textContent = totalItems;
   }
+  renderApiResults(apiResults);
   for (const context of contexts) {
     const card = document.createElement("article");
     card.className = "source-card";
@@ -154,7 +205,7 @@ function formatDuration(seconds) {
   return `${rounded} ${rounded === 1 ? "segundo" : "segundos"}`;
 }
 
-function renderAnswerFooter(body, contexts = [], timings = {}) {
+function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) {
   const article = body.messageArticle || body.closest(".message");
   if (!article || article.querySelector(".answer-footer")) {
     return;
@@ -163,12 +214,14 @@ function renderAnswerFooter(body, contexts = [], timings = {}) {
   const elapsedSeconds = timings.elapsed_seconds ?? 0;
   const retrievalSeconds = timings.retrieval_seconds ?? null;
   const generationSeconds = timings.generation_seconds ?? null;
+  const apiSeconds = timings.api_seconds ?? null;
   const footer = document.createElement("footer");
   footer.className = "answer-footer";
 
   const timing = document.createElement("div");
   timing.className = "answer-timing";
   const timingParts = [`Total ${formatDuration(elapsedSeconds)}`];
+  if (apiSeconds !== null && apiSeconds > 0) timingParts.push(`NBA API ${formatDuration(apiSeconds)}`);
   if (retrievalSeconds !== null) timingParts.push(`busqueda ${formatDuration(retrievalSeconds)}`);
   if (generationSeconds !== null) timingParts.push(`respuesta ${formatDuration(generationSeconds)}`);
   timing.textContent = timingParts.join(" · ");
@@ -180,12 +233,17 @@ function renderAnswerFooter(body, contexts = [], timings = {}) {
   sourceTitle.textContent = "Fuentes";
   sourceList.appendChild(sourceTitle);
 
-  if (!contexts.length) {
+  if (!contexts.length && !apiResults.length) {
     const empty = document.createElement("span");
     empty.textContent = "Sin fuentes recuperadas";
     sourceList.appendChild(empty);
   } else {
     const list = document.createElement("ol");
+    for (const result of apiResults) {
+      const item = document.createElement("li");
+      item.textContent = `[NBA API] ${result.title || result.source || "NBA Stats"}`;
+      list.appendChild(item);
+    }
     for (const context of contexts) {
       const item = document.createElement("li");
       item.textContent = `[Fuente ${context.index}] ${context.source_file}, p. ${context.page_start}-${context.page_end}`;
@@ -323,9 +381,10 @@ function payloadFor(question) {
 function updateMeta(meta) {
   const source = meta.source_preference || "auto";
   const model = meta.model ? ` · ${meta.model}` : "";
+  const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
   const retrieval = meta.retrieval_seconds != null ? ` · busqueda ${formatDuration(meta.retrieval_seconds)}` : "";
-  retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${model}${retrieval}`;
-  renderSources(meta.contexts);
+  retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
+  renderSources(meta.contexts ?? [], meta.api_results ?? []);
 }
 
 async function ask(question) {
@@ -351,7 +410,7 @@ async function ask(question) {
     const decoder = new TextDecoder();
     let buffer = "";
     let answer = "";
-    let currentMeta = { contexts: [] };
+    let currentMeta = { contexts: [], api_results: [] };
 
     while (true) {
       const { value, done } = await reader.read();
@@ -368,7 +427,7 @@ async function ask(question) {
           updateMeta(event);
           if (event.mode === "context") {
             clearThinking(assistantBody);
-            assistantBody.textContent = "Fuentes recuperadas.";
+            assistantBody.textContent = "Fuentes y datos recuperados.";
           } else if (!answer) {
             setThinking(assistantBody);
           }
@@ -389,12 +448,14 @@ async function ask(question) {
             assistantBody,
             currentMeta.contexts ?? [],
             event,
+            currentMeta.api_results ?? [],
           );
         } else if (event.type === "done") {
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
             event,
+            currentMeta.api_results ?? [],
           );
         }
       }

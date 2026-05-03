@@ -604,6 +604,41 @@ button:focus-visible {
   -webkit-line-clamp: 4;
 }
 
+.api-card {
+  flex-basis: min(520px, 88vw);
+}
+
+.api-card header span {
+  color: var(--teal);
+}
+
+.api-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.api-table th,
+.api-table td {
+  max-width: 120px;
+  border-top: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.api-table th {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.api-table td {
+  color: var(--muted);
+}
+
 .composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 112px;

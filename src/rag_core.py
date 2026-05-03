@@ -769,6 +769,7 @@ def answer_with_context(
     max_chunk_chars: int = 450,
     retrieval_question: str | None = None,
     generation_overrides: dict | None = None,
+    api_context: str = "",
 ) -> str:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -777,7 +778,12 @@ def answer_with_context(
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
-    prompt = build_answer_prompt(question, context_blocks, retrieval_question)
+    prompt = build_answer_prompt(
+        question,
+        context_blocks,
+        retrieval_question,
+        api_context=api_context,
+    )
     data = ollama_request(
         "/api/generate",
         {
@@ -787,7 +793,11 @@ def answer_with_context(
             "options": generation_options(generation_overrides),
         },
     )
-    return ensure_source_citations(data["response"].strip(), len(contexts))
+    answer = ensure_source_citations(data["response"].strip(), len(contexts))
+    api_suffix = api_citation_suffix_if_missing(answer, bool(api_context.strip()))
+    if api_suffix:
+        answer = f"{answer}{api_suffix}".strip()
+    return answer
 
 
 def answer_with_context_stream(
@@ -797,6 +807,7 @@ def answer_with_context_stream(
     max_chunk_chars: int = 450,
     retrieval_question: str | None = None,
     generation_overrides: dict | None = None,
+    api_context: str = "",
 ) -> Iterator[str]:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -805,7 +816,12 @@ def answer_with_context_stream(
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
-    prompt = build_answer_prompt(question, context_blocks, retrieval_question)
+    prompt = build_answer_prompt(
+        question,
+        context_blocks,
+        retrieval_question,
+        api_context=api_context,
+    )
     answer_parts = []
     for payload in ollama_stream(
         "/api/generate",
@@ -820,9 +836,14 @@ def answer_with_context_stream(
         if token:
             answer_parts.append(token)
             yield token
-    suffix = citation_suffix_if_missing("".join(answer_parts), len(contexts))
+    answer_text = "".join(answer_parts)
+    suffix = citation_suffix_if_missing(answer_text, len(contexts))
     if suffix:
         yield suffix
+        answer_text += suffix
+    api_suffix = api_citation_suffix_if_missing(answer_text, bool(api_context.strip()))
+    if api_suffix:
+        yield api_suffix
 
 
 def ensure_source_citations(answer: str, source_count: int) -> str:
@@ -838,10 +859,17 @@ def citation_suffix_if_missing(answer: str, source_count: int) -> str:
     return " [Fuente 1]"
 
 
+def api_citation_suffix_if_missing(answer: str, has_api_context: bool) -> str:
+    if not has_api_context or re.search(r"\[NBA API\s+\d+\]", answer, flags=re.IGNORECASE):
+        return ""
+    return " [NBA API 1]"
+
+
 def build_answer_prompt(
     question: str,
     context_blocks: list[str],
     retrieval_question: str | None = None,
+    api_context: str = "",
 ) -> str:
     language_instruction = (
         "Responde en espanol. "
@@ -857,8 +885,19 @@ def build_answer_prompt(
     context_prefix = ""
     if equivalence_note:
         context_prefix = f"Nota de normalizacion: {equivalence_note.strip()}\n\n"
+    static_context = "\n\n".join(context_blocks)
+    live_context = api_context.strip()
+    live_context_block = ""
+    if live_context:
+        live_context_block = (
+            "\n\nDatos vivos de NBA Stats API:\n\n"
+            f"{live_context}\n\n"
+            "Usa estos datos para preguntas sobre resultados, clasificaciones, plantillas "
+            "o estadísticas actuales. No los cites como PDF; si los mencionas, usa la etiqueta "
+            "[NBA API N]."
+        )
     return (
-        "Eres un experto en reglas NBA y CBA. Responde usando SOLO el contexto proporcionado.\n"
+        "Eres un experto en reglas NBA, CBA y datos estadísticos NBA. Responde usando SOLO el contexto proporcionado.\n"
         "Reglas de respuesta:\n"
         "- Responde en espanol natural con terminologia de baloncesto en Espana "
         "('free throw'='tiro libre', 'traveling'='pasos', 'salary cap'='limite salarial').\n"
@@ -877,14 +916,20 @@ def build_answer_prompt(
         "- No repitas la misma traduccion o idea con otras palabras.\n"
         "- Si el usuario pregunta con tono informal, mantén una respuesta clara y natural, sin sonar a informe.\n"
         "- No repitas ideas, no rellenes, no inventes. Si el contexto no lo dice claramente, dilo.\n"
+        "- Para datos NBA API, no añadas nacionalidad, equipo, posicion, calendario ni estadisticas que no aparezcan en las filas.\n"
+        "- Si la fila NBA API tiene PTS/REB/AST en modo PerGame, interpreta esos campos como promedios por partido.\n"
+        "- Si NBA API devuelve 0 filas, di que no hay datos para esa consulta; no sustituyas por informacion general.\n"
+        "- En rosters, el campo POSITION puede ser generico (G/F/C). No afirmes una posicion exacta como ala-pivot si la API no la distingue.\n"
         "- Cita con moderacion: normalmente basta una cita al final de cada parrafo. "
         "No cites cada frase si el mismo parrafo usa la misma evidencia.\n"
         "- Cita solo con etiquetas [Fuente N]; no copies nombres de PDF ni paginas en el cuerpo. "
+        "Para datos vivos usa etiquetas [NBA API N]. No copies nombres de PDF ni paginas en el cuerpo. "
         "No añadas una seccion final llamada 'Fuentes'; la interfaz ya muestra las fuentes.\n"
         f"{language_instruction}"
         "Trata equivalentes espanol/ingles como el mismo concepto. Prioriza PDFs sobre glosario cuando se pregunte por documentos.\n\n"
         f"{normalization_note}{equivalence_note}"
-        f"Contexto:\n\n{context_prefix}{'\n\n'.join(context_blocks)}\n\n"
+        f"Contexto documental:\n\n{context_prefix}{static_context or 'Sin fuentes documentales recuperadas.'}"
+        f"{live_context_block}\n\n"
         f"Pregunta original: {question}\n"
         f"Pregunta normalizada: {retrieval_question or question}"
     )

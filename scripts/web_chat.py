@@ -37,6 +37,12 @@ from rag_core import (  # noqa: E402
     retrieve_context,
     resolve_vector_backend,
 )
+from ragcore.nba_tools import (  # noqa: E402
+    deterministic_api_answer,
+    maybe_fetch_nba_api,
+    nba_api_results_to_dict,
+    nba_api_results_to_prompt,
+)
 from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE  # noqa: E402
 
 STATUS_CACHE_SECONDS = 3.0
@@ -123,6 +129,38 @@ def chunk_to_dict(index: int, question: str, chunk, max_chars: int) -> dict:
     }
 
 
+def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -> bool:
+    if not has_api_results:
+        return True
+    if mode == "compare":
+        return True
+    lowered = question.lower()
+    document_terms = (
+        "regla",
+        "reglas",
+        "rules",
+        "cba",
+        "convenio",
+        "salary cap",
+        "limite salarial",
+        "límite salarial",
+        "luxury tax",
+        "impuesto de lujo",
+        "contrato",
+        "contract",
+        "excepcion",
+        "excepción",
+        "falta",
+        "violacion",
+        "violación",
+        "pasos",
+        "traveling",
+        "vigente",
+        "documento",
+    )
+    return any(term in lowered for term in document_terms)
+
+
 class RagWebHandler(BaseHTTPRequestHandler):
     server_version = "NbaRagWeb/1.0"
 
@@ -201,8 +239,24 @@ class RagWebHandler(BaseHTTPRequestHandler):
                     raise RagError("mmrLambda debe ser un numero entre 0 y 1.")
                 extra_kwargs["mmr_lambda"] = mmr_lambda
 
+            api_started_at = time.perf_counter()
+            api_results = maybe_fetch_nba_api(question)
+            api_elapsed = time.perf_counter() - api_started_at
+            api_context = nba_api_results_to_prompt(api_results)
+            api_payload = nba_api_results_to_dict(api_results)
+            use_document_retrieval = should_retrieve_documents(
+                question,
+                mode,
+                bool(api_results),
+            )
+
             retrieval_started_at = time.perf_counter()
-            if mode == "compare":
+            if not use_document_retrieval:
+                contexts = []
+                source_preference = "nba-api"
+                retrieval_question = question
+                total_chunks = 0
+            elif mode == "compare":
                 first = retrieve_context(
                     question,
                     top_k=max(1, min(2, top_k)),
@@ -250,8 +304,10 @@ class RagWebHandler(BaseHTTPRequestHandler):
                     "retrieval_question": retrieval_question,
                     "total_chunks": total_chunks,
                     "retrieval_seconds": retrieval_elapsed,
+                    "api_seconds": api_elapsed,
                     "model": model,
                     "generation": generation_overrides,
+                    "api_results": api_payload,
                     "contexts": [
                         chunk_to_dict(index, question, chunk, max_chunk_chars)
                         for index, chunk in enumerate(contexts, start=1)
@@ -265,7 +321,23 @@ class RagWebHandler(BaseHTTPRequestHandler):
                         "type": "done",
                         "elapsed_seconds": time.perf_counter() - started_at,
                         "retrieval_seconds": retrieval_elapsed,
+                        "api_seconds": api_elapsed,
                         "generation_seconds": 0.0,
+                    }
+                )
+                return
+
+            direct_api_answer = deterministic_api_answer(question, api_results)
+            if direct_api_answer and not contexts:
+                generation_started_at = time.perf_counter()
+                self.write_event({"type": "token", "token": direct_api_answer})
+                self.write_event(
+                    {
+                        "type": "done",
+                        "elapsed_seconds": time.perf_counter() - started_at,
+                        "retrieval_seconds": retrieval_elapsed,
+                        "api_seconds": api_elapsed,
+                        "generation_seconds": time.perf_counter() - generation_started_at,
                     }
                 )
                 return
@@ -278,6 +350,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 max_chunk_chars=max_chunk_chars,
                 retrieval_question=retrieval_question,
                 generation_overrides=generation_overrides,
+                api_context=api_context,
             ):
                 self.write_event({"type": "token", "token": token})
             self.write_event(
@@ -285,6 +358,7 @@ class RagWebHandler(BaseHTTPRequestHandler):
                     "type": "done",
                     "elapsed_seconds": time.perf_counter() - started_at,
                     "retrieval_seconds": retrieval_elapsed,
+                    "api_seconds": api_elapsed,
                     "generation_seconds": time.perf_counter() - generation_started_at,
                 }
             )

@@ -42,6 +42,7 @@ nba-rag-assistant/
 - `GEMINI_API_KEY` para usar embeddings de Google en free tier (recomendado)
 - Modelo de embeddings local disponible, por ejemplo `bge-m3` o `nomic-embed-text` (fallback)
 - `pdftotext` disponible en el sistema
+- `nba_api` para consultas vivas contra NBA Stats (incluido en `requirements.txt`)
 
 ## Uso
 
@@ -233,6 +234,22 @@ comparar reglas y CBA, cambiar `top-k`, seleccionar fuente y escoger modelos
 de chat y embeddings desde desplegables. El toggle `Rerank LLM` esta apagado
 por defecto; activarlo puede mejorar el orden de fuentes, pero aumenta la
 latencia en CPU.
+
+La UI tambien detecta preguntas que requieren datos vivos de NBA Stats y llama
+automaticamente a la API de la NBA mediante `nba_api`. Ejemplos:
+
+```text
+clasificacion NBA actual
+partidos de hoy Lakers
+ultimos partidos de Boston Celtics
+stats de LeBron James esta temporada
+roster de Dallas Mavericks
+```
+
+Para preguntas puramente estadisticas evita la busqueda en PDFs y muestra una
+tarjeta compacta con los datos devueltos por la API. Si la pregunta mezcla datos
+vivos con normativa, por ejemplo CBA o reglas, combina el contexto documental
+con el bloque `NBA API`.
 
 Perfiles recomendados de respuesta:
 
