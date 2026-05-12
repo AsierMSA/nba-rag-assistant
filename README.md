@@ -273,7 +273,17 @@ partidos de hoy Lakers
 ultimos partidos de Boston Celtics
 stats de LeBron James esta temporada
 roster de Dallas Mavericks
+Se han clasificado los Lakers para finales de conferencia?
+Quien es el MVP actual de la NBA?
 ```
+
+Las consultas vivas pasan por una capa semantica en `config/nba_semantics.json`:
+detecta intencion (`schedule`, `scoreboard`, `standings`, `playoff_team_path`,
+`mvp_candidates`, etc.), entidades NBA, ronda, conferencia, fecha y estadistica.
+Despues llama una herramienta concreta de `nba_api`; el LLM no elige endpoints
+libremente. Para MVP, NBA Stats no expone aqui el ganador oficial vigente, asi
+que el asistente muestra lideres/candidatos por eficiencia y produccion, dejando
+claro que es una referencia estadistica.
 
 Para preguntas puramente estadisticas evita la busqueda en PDFs y muestra una
 tarjeta compacta con los datos devueltos por la API. Si la pregunta mezcla datos
@@ -406,6 +416,8 @@ Referencias utiles para justificar la metodologia:
 - La UI muestra impacto estimado por respuesta: Wh, CO2e, agua y ahorro frente
   a un rango configurable de LLM grande en cloud.
 - La recuperacion hibrida fusiona ranking vectorial y SQLite FTS5 con RRF.
+- Nueva capa semantica para consultas NBA actuales: planner evaluable de
+  partidos, resultados, playoffs, rosters, jugadores, clasificacion y MVP proxy.
 - Nuevo script `scripts/evaluate_answers.py` para medir QA: fuente/paginas,
   terminos esperados, terminos prohibidos y citas validas.
 
@@ -428,6 +440,12 @@ Evaluacion de respuestas con dataset QA:
 ```bash
 python3 scripts/evaluate_answers.py --retrieval-only
 python3 scripts/evaluate_answers.py --model gemma3:4b --profile precise
+```
+
+Evaluacion del planner semantico NBA:
+
+```bash
+python3 scripts/evaluate_nba_planner.py
 ```
 
 Chequeo de tipos con la configuracion movida a `config/`:

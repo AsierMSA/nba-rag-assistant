@@ -1,0 +1,74 @@
+{
+  "live_terms": [
+    "actual", "ahora", "cuando", "cuándo", "juega", "juegan", "hoy", "ayer",
+    "mañana", "manana", "ultimos", "últimos", "reciente", "temporada",
+    "clasificacion", "clasificación", "standings", "record", "balance",
+    "ganado", "ganados", "ganan", "victoria", "victorias", "marcador",
+    "resultado", "resultados", "quedado", "quedaron", "como va", "cómo va",
+    "partido", "partidos", "playoff", "playoffs", "clasificado",
+    "clasificados", "clasifica", "clasifican", "stats", "estadisticas",
+    "estadísticas", "promedia", "promedio", "puntos", "rebotes",
+    "asistencias", "roster", "plantilla", "base", "escolta", "alero",
+    "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot",
+    "mvp", "premio", "award", "lider", "líder", "leaders"
+  ],
+  "policy_terms": [
+    "medida", "medidas", "evitar", "impedir", "demasiado poder",
+    "poder baloncestistico", "poder baloncestico", "competitive balance",
+    "paridad", "igualdad competitiva", "equilibrio competitivo",
+    "equipo se hace muy bueno", "equipo demasiado bueno", "dinastia",
+    "dinastía", "tank", "tanking", "salary cap", "luxury tax", "apron", "draft"
+  ],
+  "intents": {
+    "player_stats": ["stats", "estadisticas", "estadísticas", "promedia", "promedio", "por partido", "per game", "ppg", "puntos", "rebotes", "asistencias", "robos", "tapones", "bloqueos"],
+    "team_record": ["ganado", "ganados", "ganan", "victoria", "victorias", "wins", "record", "balance"],
+    "standings": ["clasificacion", "clasificación", "standings", "tabla", "posicion", "posición"],
+    "schedule": ["cuando juega", "cuándo juega", "cuando juegan", "cuándo juegan", "proximo partido", "próximo partido", "siguiente partido", "calendario"],
+    "scoreboard": ["marcador", "resultado", "score", "hoy", "ayer", "manana", "mañana"],
+    "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado"],
+    "roster": ["roster", "plantilla"],
+    "position_roster": ["base", "escolta", "alero", "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pivote", "center", "guard", "forward"],
+    "playoff_picture": ["clasificado", "clasificados", "clasifica", "clasifican", "quien", "quién", "quienes", "quiénes", "equipos"],
+    "playoff_start": ["cuando", "cuándo", "empieza", "empiezan", "inicio", "inician"],
+    "playoff_progression": ["clasificado", "clasificados", "clasifica", "clasifican", "pasado", "pasan", "avanzo", "avanzó", "avanzan", "llego", "llegó", "llegan", "eliminado", "eliminados"],
+    "mvp": ["mvp", "most valuable player", "jugador mas valioso", "jugador más valioso"]
+  },
+  "playoff_rounds": [
+    {
+      "id": "first_round",
+      "label": "First Round",
+      "rank": 1,
+      "aliases": ["primera ronda", "first round"]
+    },
+    {
+      "id": "conference_semifinals",
+      "label": "Conference Semifinals",
+      "rank": 2,
+      "aliases": ["semifinal", "semifinales", "semis", "conference semifinals", "conf. semifinals", "semifinales de conferencia"]
+    },
+    {
+      "id": "conference_finals",
+      "label": "Conference Finals",
+      "rank": 3,
+      "aliases": ["finales de conferencia", "final de conferencia", "conference finals", "conf. finals"]
+    },
+    {
+      "id": "nba_finals",
+      "label": "NBA Finals",
+      "rank": 4,
+      "aliases": ["nba finals", "finales nba", "final de la nba", "finales de la nba"]
+    }
+  ],
+  "conferences": {
+    "East": ["este", "east", "costa este", "conferencia este"],
+    "West": ["oeste", "west", "costa oeste", "conferencia oeste"]
+  },
+  "stat_aliases": {
+    "PTS": ["puntos", "pts", "ppg", "points"],
+    "REB": ["rebotes", "reb", "rebounds"],
+    "AST": ["asistencias", "ast", "assists"],
+    "STL": ["robos", "stl", "steals"],
+    "BLK": ["tapones", "bloqueos", "blk", "blocks"],
+    "EFF": ["eff", "eficiencia", "rendimiento", "mvp"]
+  }
+}

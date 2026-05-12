@@ -1,0 +1,288 @@
+"""Capa semantica para planificar consultas vivas de NBA."""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Any
+
+from .config import PROJECT_ROOT
+
+
+@dataclass(frozen=True)
+class NbaQueryPlan:
+    intent: str
+    confidence: float
+    team_id: int | None = None
+    team_name: str | None = None
+    player_id: int | None = None
+    player_name: str | None = None
+    conference: str | None = None
+    playoff_round: str | None = None
+    stat: str | None = None
+    target_date: date | None = None
+    reason: str = ""
+
+    def cache_key(self, question: str) -> str:
+        parts = [
+            self.intent,
+            str(self.team_id or ""),
+            str(self.player_id or ""),
+            self.conference or "",
+            self.playoff_round or "",
+            self.stat or "",
+            self.target_date.isoformat() if self.target_date else "",
+            normalize_query(question),
+        ]
+        return ":".join(parts)
+
+
+@lru_cache(maxsize=1)
+def load_nba_semantics() -> dict[str, Any]:
+    path = PROJECT_ROOT / "config" / "nba_semantics.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def normalize_query(text: str) -> str:
+    without_accents = strip_accents(text)
+    return re.sub(r"\s+", " ", without_accents.lower()).strip()
+
+
+def strip_accents(text: str) -> str:
+    return "".join(
+        char
+        for char in unicodedata.normalize("NFKD", text)
+        if not unicodedata.combining(char)
+    )
+
+
+def semantic_terms(group: str) -> tuple[str, ...]:
+    data = load_nba_semantics()
+    values = data.get(group, [])
+    if isinstance(values, list):
+        return tuple(str(value) for value in values)
+    return tuple()
+
+
+def intent_terms(intent: str) -> tuple[str, ...]:
+    data = load_nba_semantics()
+    values = data.get("intents", {}).get(intent, [])
+    return tuple(str(value) for value in values)
+
+
+def has_any(text: str, terms: tuple[str, ...]) -> bool:
+    lowered = normalize_query(text)
+    return any(normalize_query(term) in lowered for term in terms)
+
+
+def find_conference(text: str) -> str | None:
+    lowered = normalize_query(text)
+    for conference, aliases in load_nba_semantics().get("conferences", {}).items():
+        if any(normalize_query(alias) in lowered for alias in aliases):
+            return str(conference)
+    return None
+
+
+def find_stat(text: str) -> str | None:
+    lowered = normalize_query(text)
+    for stat, aliases in load_nba_semantics().get("stat_aliases", {}).items():
+        if any(normalize_query(alias) in lowered for alias in aliases):
+            return str(stat)
+    return None
+
+
+def find_playoff_round(text: str) -> str | None:
+    lowered = normalize_query(text)
+    for item in load_nba_semantics().get("playoff_rounds", []):
+        label = str(item.get("label") or "")
+        aliases = [label, *item.get("aliases", [])]
+        if any(normalize_query(alias) in lowered for alias in aliases):
+            return label
+    return None
+
+
+def playoff_round_rank(label: str) -> int:
+    normalized = normalize_query(label)
+    for item in load_nba_semantics().get("playoff_rounds", []):
+        item_label = str(item.get("label") or "")
+        aliases = [item_label, *item.get("aliases", [])]
+        if any(normalized == normalize_query(alias) for alias in aliases):
+            return int(item.get("rank") or 0)
+    return 0
+
+
+def normalize_playoff_round_label(label: str) -> str:
+    normalized = normalize_query(label)
+    for item in load_nba_semantics().get("playoff_rounds", []):
+        item_label = str(item.get("label") or "")
+        aliases = [item_label, *item.get("aliases", [])]
+        if any(normalize_query(alias) in normalized for alias in aliases):
+            return item_label
+    return label.strip() or "Playoffs"
+
+
+def question_date(text: str, today: date | None = None) -> date:
+    lowered = normalize_query(text)
+    today = today or date.today()
+    if "ayer" in lowered:
+        return today - timedelta(days=1)
+    if "manana" in lowered:
+        return today + timedelta(days=1)
+    match = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b", lowered)
+    if match:
+        first = int(match.group(1))
+        second = int(match.group(2))
+        year = int(match.group(3)) if match.group(3) else today.year
+        if year < 100:
+            year += 2000
+        day, month = (first, second) if first > 12 else (second, first)
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return today
+    return today
+
+
+def has_date_reference(text: str) -> bool:
+    lowered = normalize_query(text)
+    return (
+        any(term in lowered for term in ("hoy", "ayer", "manana"))
+        or bool(re.search(r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b", lowered))
+    )
+
+
+def plan_nba_query(
+    question: str,
+    team: dict[str, Any] | None = None,
+    player: dict[str, Any] | None = None,
+) -> NbaQueryPlan | None:
+    lowered = normalize_query(question)
+    if has_any(question, semantic_terms("policy_terms")):
+        return None
+    if not has_any(question, semantic_terms("live_terms")):
+        return None
+
+    team_id = int(team["id"]) if team and team.get("id") is not None else None
+    team_name = str(team.get("full_name") or "") if team else None
+    player_id = int(player["id"]) if player and player.get("id") is not None else None
+    player_name = str(player.get("full_name") or "") if player else None
+    conference = find_conference(question)
+    playoff_round = find_playoff_round(question)
+    stat = find_stat(question)
+
+    if has_any(question, intent_terms("mvp")):
+        return NbaQueryPlan(
+            intent="mvp_candidates",
+            confidence=0.82,
+            stat=stat or "EFF",
+            reason="mvp_terms",
+        )
+    if player and has_any(question, intent_terms("player_stats")):
+        return NbaQueryPlan(
+            intent="player_stats",
+            confidence=0.9,
+            player_id=player_id,
+            player_name=player_name,
+            stat=stat,
+            reason="player_stats_terms",
+        )
+    if "playoff" in lowered and has_any(question, intent_terms("playoff_start")):
+        return NbaQueryPlan(intent="playoff_schedule", confidence=0.86, reason="playoff_start")
+    if team and playoff_round and (
+        "playoff" in lowered or has_any(question, intent_terms("playoff_progression"))
+    ):
+        return NbaQueryPlan(
+            intent="playoff_team_path",
+            confidence=0.9,
+            team_id=team_id,
+            team_name=team_name,
+            playoff_round=playoff_round,
+            reason="team_playoff_round",
+        )
+    if "playoff" in lowered and has_any(question, intent_terms("playoff_picture")):
+        return NbaQueryPlan(
+            intent="playoff_picture",
+            confidence=0.82,
+            conference=conference,
+            reason="playoff_picture_terms",
+        )
+    if has_any(question, intent_terms("standings")):
+        return NbaQueryPlan(
+            intent="standings",
+            confidence=0.82,
+            team_id=team_id,
+            team_name=team_name,
+            conference=conference,
+            reason="standings_terms",
+        )
+    if team and has_any(question, intent_terms("team_record")):
+        return NbaQueryPlan(
+            intent="standings",
+            confidence=0.84,
+            team_id=team_id,
+            team_name=team_name,
+            reason="team_record_terms",
+        )
+    if team and has_any(question, intent_terms("schedule")):
+        return NbaQueryPlan(
+            intent="schedule",
+            confidence=0.86,
+            team_id=team_id,
+            team_name=team_name,
+            target_date=question_date(question) if has_date_reference(question) else None,
+            reason="schedule_terms",
+        )
+    if has_any(question, intent_terms("scoreboard")) and has_date_reference(question):
+        return NbaQueryPlan(
+            intent="scoreboard",
+            confidence=0.86,
+            team_id=team_id,
+            team_name=team_name,
+            target_date=question_date(question),
+            reason="scoreboard_date_terms",
+        )
+    if team and has_any(question, intent_terms("recent_games")):
+        return NbaQueryPlan(
+            intent="team_games",
+            confidence=0.82,
+            team_id=team_id,
+            team_name=team_name,
+            reason="recent_games_terms",
+        )
+    if has_any(question, intent_terms("roster")) or has_any(question, intent_terms("position_roster")):
+        return NbaQueryPlan(
+            intent="roster",
+            confidence=0.8,
+            team_id=team_id,
+            team_name=team_name,
+            reason="roster_terms",
+        )
+    if player:
+        return NbaQueryPlan(
+            intent="player_stats",
+            confidence=0.68,
+            player_id=player_id,
+            player_name=player_name,
+            stat=stat,
+            reason="recognized_player_fallback",
+        )
+    if team:
+        return NbaQueryPlan(
+            intent="team_stats",
+            confidence=0.64,
+            team_id=team_id,
+            team_name=team_name,
+            reason="recognized_team_fallback",
+        )
+    if has_any(question, intent_terms("scoreboard")):
+        return NbaQueryPlan(
+            intent="scoreboard",
+            confidence=0.7,
+            target_date=question_date(question),
+            reason="scoreboard_terms",
+        )
+    return None

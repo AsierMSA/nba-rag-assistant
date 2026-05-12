@@ -1,0 +1,37 @@
+[
+  {
+    "id": "lakers_conference_finals",
+    "question": "Se han clasificado los Lakers para finales de conferencia?",
+    "expected_intent": "playoff_team_path",
+    "expected_team": "Los Angeles Lakers",
+    "expected_round": "Conference Finals"
+  },
+  {
+    "id": "lakers_recent_results",
+    "question": "Como han quedado los Lakers en sus ultimos partidos?",
+    "expected_intent": "team_games",
+    "expected_team": "Los Angeles Lakers"
+  },
+  {
+    "id": "celtics_next_game",
+    "question": "Cuando juegan los Celtics?",
+    "expected_intent": "schedule",
+    "expected_team": "Boston Celtics"
+  },
+  {
+    "id": "east_playoff_picture",
+    "question": "Que equipos se han clasificado a playoffs en el Este?",
+    "expected_intent": "playoff_picture",
+    "expected_conference": "East"
+  },
+  {
+    "id": "current_mvp",
+    "question": "Quien es el MVP actual de la NBA?",
+    "expected_intent": "mvp_candidates"
+  },
+  {
+    "id": "live_scoreboard",
+    "question": "Resultados de partidos de hoy",
+    "expected_intent": "scoreboard"
+  }
+]
