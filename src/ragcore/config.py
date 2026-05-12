@@ -42,6 +42,17 @@ def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(maximum, parsed))
 
 
+def env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return default
+    try:
+        parsed = float(raw_value)
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
 def env_optional_int(name: str, minimum: int, maximum: int) -> int | None:
     raw_value = os.getenv(name, "").strip()
     if not raw_value:
@@ -151,6 +162,8 @@ RESPONSE_PROFILES = {
         "num_ctx": 1024,
         "num_predict": 120,
         "enable_rerank": False,
+        "temperature": 0.05,
+        "hint": "Respuesta breve con menos contexto y menor coste local.",
     },
     "normal": {
         "label": "Normal",
@@ -160,6 +173,8 @@ RESPONSE_PROFILES = {
         "num_ctx": 2048,
         "num_predict": 280,
         "enable_rerank": False,
+        "temperature": 0.08,
+        "hint": "Equilibrio entre precision, fuentes y latencia.",
     },
     "precise": {
         "label": "Precisa",
@@ -169,12 +184,39 @@ RESPONSE_PROFILES = {
         "num_ctx": 3072,
         "num_predict": 560,
         "enable_rerank": False,
+        "temperature": 0.05,
+        "hint": "Mas contexto para comparaciones o preguntas legales.",
+    },
+    "expert": {
+        "label": "Tecnica",
+        "model": "gemma3:4b",
+        "top_k": 7,
+        "max_chunk_chars": 980,
+        "num_ctx": 4096,
+        "num_predict": 760,
+        "enable_rerank": False,
+        "temperature": 0.03,
+        "hint": "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
     },
 }
 
 DEFAULT_PRESELECT_CANDIDATES = 60
 DEFAULT_USE_MMR = True
 DEFAULT_MMR_LAMBDA = 0.65
+ENABLE_HYBRID_RETRIEVAL = env_bool("RAG_ENABLE_HYBRID_RETRIEVAL", True)
+FTS_CANDIDATES = env_int("RAG_FTS_CANDIDATES", 40, 0, 200)
+RRF_K = env_int("RAG_RRF_K", 60, 1, 200)
 DEFAULT_ENABLE_LLM_RERANK = False
 DEFAULT_RERANK_CANDIDATES = 18
+SPECIALIZED_RERANKER_MODEL = env_text("RAG_SPECIALIZED_RERANKER_MODEL", "")
+SPECIALIZED_RERANKER_CANDIDATES = env_int("RAG_SPECIALIZED_RERANKER_CANDIDATES", 16, 1, 80)
 NBA_API_CACHE_TTL_SECONDS = env_int("NBA_API_CACHE_TTL_SECONDS", 180, 0, 3600)
+QUERY_EMBED_CACHE_SIZE = env_int("RAG_QUERY_EMBED_CACHE_SIZE", 512, 0, 4096)
+IMPACT_LOCAL_ACTIVE_WATTS = env_float("RAG_IMPACT_LOCAL_ACTIVE_WATTS", 75.0, 5.0, 600.0)
+IMPACT_REMOTE_EMBED_WH = env_float("RAG_IMPACT_REMOTE_EMBED_WH", 0.03, 0.0, 5.0)
+IMPACT_GRID_KG_CO2_PER_KWH = env_float("RAG_IMPACT_GRID_KG_CO2_PER_KWH", 0.18, 0.0, 2.0)
+IMPACT_WATER_L_PER_KWH = env_float("RAG_IMPACT_WATER_L_PER_KWH", 1.8, 0.0, 20.0)
+IMPACT_FRONTIER_LLM_WH_LOW = env_float("RAG_IMPACT_FRONTIER_LLM_WH_LOW", 2.0, 0.0, 200.0)
+IMPACT_FRONTIER_LLM_WH_HIGH = env_float("RAG_IMPACT_FRONTIER_LLM_WH_HIGH", 8.0, 0.0, 500.0)
+IMPACT_FRONTIER_WATER_L_LOW = env_float("RAG_IMPACT_FRONTIER_WATER_L_LOW", 0.01, 0.0, 5.0)
+IMPACT_FRONTIER_WATER_L_HIGH = env_float("RAG_IMPACT_FRONTIER_WATER_L_HIGH", 0.05, 0.0, 10.0)

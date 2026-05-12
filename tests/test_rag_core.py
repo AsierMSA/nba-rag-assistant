@@ -33,8 +33,10 @@ from rag_core import (  # noqa: E402
     init_db,
     rank_chunks,
     replace_document_chunks,
+    reciprocal_rank_fusion,
     resolve_embedding_model,
     resolve_vector_backend,
+    search_chunks_fts,
     source_kind_for_file,
     stable_chunk_id,
     split_long_text,
@@ -63,6 +65,41 @@ class RagCoreTests(unittest.TestCase):
         self.assertGreaterEqual(config["num_ctx"], 512)
         self.assertGreaterEqual(config["num_predict"], 64)
         self.assertIn("keep_alive", config)
+
+    def test_impact_estimate_reports_savings_range(self) -> None:
+        estimate = rag_core.estimate_query_impact(
+            elapsed_seconds=4.0,
+            retrieval_seconds=0.4,
+            generation_seconds=3.0,
+            embedding_model="google:auto-free",
+            used_api=False,
+        )
+
+        self.assertTrue(estimate["estimate"])
+        self.assertGreater(estimate["rag_wh"], 0)
+        self.assertGreaterEqual(estimate["saved_wh_range"][1], estimate["saved_wh_range"][0])
+        self.assertGreaterEqual(estimate["saved_water_l_range"][1], estimate["saved_water_l_range"][0])
+
+    def test_cached_retrieval_embedding_reuses_same_query(self) -> None:
+        old_embed_text = rag_core.embed_text
+        calls = {"count": 0}
+
+        def fake_embed(text, model=DEFAULT_EMBED_MODEL, task_type=None):
+            calls["count"] += 1
+            return [0.5, 0.5]
+
+        rag_core.cached_retrieval_embedding.cache_clear()
+        rag_core.embed_text = fake_embed
+        try:
+            first = rag_core.embed_retrieval_query("unique cache probe", "cache-test")
+            second = rag_core.embed_retrieval_query("unique cache probe", "cache-test")
+        finally:
+            rag_core.embed_text = old_embed_text
+            rag_core.cached_retrieval_embedding.cache_clear()
+
+        self.assertEqual(first, second)
+        if rag_core.QUERY_EMBED_CACHE_SIZE > 0:
+            self.assertEqual(calls["count"], 1)
 
     def test_generation_options_accept_per_request_overrides(self) -> None:
         options = rag_core.generation_options({"num_ctx": 1536, "num_predict": 220})
@@ -157,6 +194,12 @@ class RagCoreTests(unittest.TestCase):
             detect_source_preference("El CBA que tengo esta vigente?"),
             "cba",
         )
+        self.assertEqual(
+            detect_source_preference(
+                "Que medidas tiene la NBA para evitar que los equipos consigan demasiado poder baloncestistico?"
+            ),
+            "cba",
+        )
         self.assertIsNone(detect_source_preference("Resume el contexto principal"))
 
     def test_retrieval_query_expands_spanish_terms(self) -> None:
@@ -174,6 +217,13 @@ class RagCoreTests(unittest.TestCase):
         current_cba_query = build_retrieval_query("El CBA que tengo esta vigente?", "cba")
         self.assertIn("entered into as of June 28, 2023", current_cba_query)
         self.assertIn("2029-30 Salary Cap Year", current_cba_query)
+
+        balance_query = build_retrieval_query(
+            "Que medidas tiene la NBA para evitar que los equipos consigan demasiado poder baloncestistico?",
+            "cba",
+        )
+        self.assertIn("Salary Cap", balance_query)
+        self.assertIn("Right of First Refusal", balance_query)
 
     def test_vector_search_query_skips_llm_translation_by_default(self) -> None:
         old_translate = rag_core.translate_to_english_for_retrieval
@@ -378,6 +428,78 @@ class RagCoreTests(unittest.TestCase):
         self.assertEqual(states["doc.pdf"], state)
         self.assertEqual(len(stored_chunks), 1)
         self.assertEqual(stored_chunks[0].embedding, [0.1, 0.2])
+
+    def test_fts_search_returns_exact_term_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "rag.db"
+            init_db(db_path)
+            state = DocumentState(
+                source_file="CBA_removed.pdf",
+                file_size=100,
+                modified_time=200,
+                index_version=5,
+                embedding_model="test-embed",
+                chunk_size=300,
+                chunk_overlap=50,
+            )
+            replace_document_chunks(
+                state,
+                [
+                    ChunkRecord(
+                        source_file="CBA_removed.pdf",
+                        page_start=1,
+                        page_end=1,
+                        chunk_index=0,
+                        content="Article VII Section 2 Salary Cap Tax Level",
+                        embedding=[1.0, 0.0],
+                    ),
+                    ChunkRecord(
+                        source_file="CBA_removed.pdf",
+                        page_start=2,
+                        page_end=2,
+                        chunk_index=1,
+                        content="Unrelated rookie scale language",
+                        embedding=[0.0, 1.0],
+                    ),
+                ],
+                db_path,
+            )
+
+            results = search_chunks_fts(
+                "Article VII Salary Cap",
+                limit=2,
+                source_preference="cba",
+                db_path=db_path,
+            )
+
+        self.assertTrue(results)
+        self.assertEqual(results[0].page_start, 1)
+
+    def test_reciprocal_rank_fusion_merges_duplicate_chunks(self) -> None:
+        vector_chunk = ChunkRecord(
+            source_file="CBA_removed.pdf",
+            page_start=1,
+            page_end=1,
+            chunk_index=0,
+            content="salary cap",
+            embedding=[],
+            score=0.8,
+        )
+        lexical_chunk = ChunkRecord(
+            source_file="CBA_removed.pdf",
+            page_start=1,
+            page_end=1,
+            chunk_index=0,
+            content="salary cap tax level",
+            embedding=[1.0, 0.0],
+            score=0.0,
+        )
+
+        fused = reciprocal_rank_fusion([[vector_chunk], [lexical_chunk]])
+
+        self.assertEqual(len(fused), 1)
+        self.assertEqual(fused[0].embedding, [1.0, 0.0])
+        self.assertEqual(fused[0].score, 0.8)
 
     def test_embed_texts_sends_batch_to_ollama(self) -> None:
         old_ollama_request = rag_core.ollama_request
@@ -860,6 +982,17 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("masa salarial", prompt)
         self.assertIn("concepto preguntado", prompt)
         self.assertIn("no confundas acuerdos historicos", prompt)
+
+    def test_answer_prompt_expert_profile_adds_technical_constraints(self) -> None:
+        prompt = build_answer_prompt(
+            "Explica first apron y second apron en el CBA.",
+            ["[Fuente 1] first apron second apron"],
+            response_profile="expert",
+        )
+
+        self.assertIn("Perfil Tecnica", prompt)
+        self.assertIn("cap hold", prompt)
+        self.assertIn("Article/Section", prompt)
 
     def test_retrieve_context_uses_glossary_without_embedding_call(self) -> None:
         old_embed_text = rag_core.embed_text

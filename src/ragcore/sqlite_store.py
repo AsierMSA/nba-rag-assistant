@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
+from .sources import source_kind_for_file
 from .config import (
     DATA_DIR,
     DB_PATH,
@@ -15,6 +17,84 @@ from .config import (
     DEFAULT_LOCAL_EMBED_MODEL,
 )
 from .models import ChunkRecord, DocumentState
+
+FTS_TABLE = "chunks_fts"
+
+
+def sqlite_supports_fts5(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS fts5_probe USING fts5(value)")
+        conn.execute("DROP TABLE IF EXISTS fts5_probe")
+        return True
+    except sqlite3.DatabaseError:
+        return False
+
+
+def ensure_fts_index(conn: sqlite3.Connection) -> bool:
+    if not sqlite_supports_fts5(conn):
+        return False
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts
+        USING fts5(
+            source_file,
+            content,
+            content='chunks',
+            content_rowid='id',
+            tokenize='unicode61 remove_diacritics 2'
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+            INSERT INTO chunks_fts(rowid, source_file, content)
+            VALUES (new.id, new.source_file, new.content);
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, source_file, content)
+            VALUES ('delete', old.id, old.source_file, old.content);
+        END;
+        """
+    )
+    conn.execute(
+        """
+        CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
+            INSERT INTO chunks_fts(chunks_fts, rowid, source_file, content)
+            VALUES ('delete', old.id, old.source_file, old.content);
+            INSERT INTO chunks_fts(rowid, source_file, content)
+            VALUES (new.id, new.source_file, new.content);
+        END;
+        """
+    )
+    return True
+
+
+def rebuild_fts_index(db_path: Path = DB_PATH) -> bool:
+    if not db_path.exists():
+        return False
+    with sqlite3.connect(db_path) as conn:
+        if not ensure_fts_index(conn):
+            return False
+        conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+    return True
+
+
+def fts_query_for_text(text: str, max_terms: int = 10) -> str:
+    terms = []
+    seen = set()
+    for token in re.findall(r"[A-Za-z0-9]+", text.lower()):
+        if len(token) <= 2 or token in seen:
+            continue
+        seen.add(token)
+        terms.append(token)
+        if len(terms) >= max_terms:
+            break
+    return " OR ".join(f'"{term}"' for term in terms)
 
 
 def ensure_data_dir() -> None:
@@ -67,16 +147,19 @@ def init_db(db_path: Path = DB_PATH) -> None:
             ON chunks(source_file, chunk_index)
             """
         )
+        ensure_fts_index(conn)
 
 
 def clear_chunks(db_path: Path = DB_PATH) -> None:
     with sqlite3.connect(db_path) as conn:
+        ensure_fts_index(conn)
         conn.execute("DELETE FROM chunks")
         conn.execute("DELETE FROM documents")
 
 
 def delete_document_chunks(source_file: str, db_path: Path = DB_PATH) -> None:
     with sqlite3.connect(db_path) as conn:
+        ensure_fts_index(conn)
         conn.execute("DELETE FROM chunks WHERE source_file = ?", (source_file,))
         conn.execute("DELETE FROM documents WHERE source_file = ?", (source_file,))
 
@@ -104,6 +187,7 @@ def store_chunks(chunks: list[ChunkRecord], db_path: Path = DB_PATH) -> None:
         for chunk in chunks
     ]
     with sqlite3.connect(db_path) as conn:
+        ensure_fts_index(conn)
         conn.executemany(
             """
             INSERT INTO chunks (
@@ -131,6 +215,7 @@ def replace_document_chunks(
         for chunk in chunks
     ]
     with sqlite3.connect(db_path) as conn:
+        ensure_fts_index(conn)
         conn.execute(
             "DELETE FROM chunks WHERE source_file = ?",
             (document.source_file,),
@@ -287,6 +372,94 @@ def fetch_all_chunks(db_path: Path = DB_PATH) -> list[ChunkRecord]:
     ]
 
 
+def search_chunks_fts(
+    query: str,
+    limit: int,
+    source_preference: str | None = None,
+    db_path: Path = DB_PATH,
+) -> list[ChunkRecord]:
+    if limit <= 0 or not db_path.exists():
+        return []
+    match_query = fts_query_for_text(query)
+    if not match_query:
+        return []
+    with sqlite3.connect(db_path) as conn:
+        if not ensure_fts_index(conn):
+            return []
+        table_exists = conn.execute(
+            """
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table' AND name = 'chunks'
+            """
+        ).fetchone()
+        if not table_exists:
+            return []
+        chunk_count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        fts_count = conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0]
+        if chunk_count and fts_count == 0:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.source_file,
+                    c.page_start,
+                    c.page_end,
+                    c.chunk_index,
+                    c.content,
+                    c.embedding,
+                    bm25(chunks_fts) AS rank
+                FROM chunks_fts
+                JOIN chunks c ON c.id = chunks_fts.rowid
+                WHERE chunks_fts MATCH ?
+                ORDER BY rank
+                LIMIT ?
+                """,
+                (match_query, int(limit * 3)),
+            ).fetchall()
+        except sqlite3.DatabaseError:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
+            rows = conn.execute(
+                """
+                SELECT
+                    c.source_file,
+                    c.page_start,
+                    c.page_end,
+                    c.chunk_index,
+                    c.content,
+                    c.embedding,
+                    bm25(chunks_fts) AS rank
+                FROM chunks_fts
+                JOIN chunks c ON c.id = chunks_fts.rowid
+                WHERE chunks_fts MATCH ?
+                ORDER BY rank
+                LIMIT ?
+                """,
+                (match_query, int(limit * 3)),
+            ).fetchall()
+
+    results = []
+    for row in rows:
+        source_file = row[0]
+        if source_preference in {"rules", "cba"} and source_kind_for_file(source_file) != source_preference:
+            continue
+        results.append(
+            ChunkRecord(
+                source_file=source_file,
+                page_start=row[1],
+                page_end=row[2],
+                chunk_index=row[3],
+                content=row[4],
+                embedding=json.loads(row[5]),
+                score=0.0,
+            )
+        )
+        if len(results) >= limit:
+            break
+    return results
+
+
 def index_signature(db_path: Path = DB_PATH) -> tuple[str, int, int]:
     if not db_path.exists():
         return str(db_path), 0, 0
@@ -365,4 +538,3 @@ def index_stats(db_path: Path = DB_PATH) -> dict:
             for state in sorted(states.values(), key=lambda item: item.source_file)
         ],
     }
-

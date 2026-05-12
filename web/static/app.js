@@ -18,15 +18,19 @@ const rerankInput = document.querySelector("#rerankInput");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
 
-const PROFILE_PRESETS = {
+// Cumulative water savings for this session (in ml)
+let totalWaterSavedMl = 0;
+
+let PROFILE_PRESETS = {
   fast: {
     model: "qwen2.5:1.5b",
     topK: 2,
     maxChunkChars: 320,
     maxPredict: 120,
     numCtx: 1024,
+    temperature: 0.05,
     rerank: false,
-    hint: "Respuesta corta y rapida con el modelo ligero.",
+    hint: "Respuesta breve con menos contexto y menor coste local.",
   },
   normal: {
     model: "gemma3:4b",
@@ -34,8 +38,9 @@ const PROFILE_PRESETS = {
     maxChunkChars: 520,
     maxPredict: 280,
     numCtx: 2048,
+    temperature: 0.08,
     rerank: false,
-    hint: "Equilibrio entre precision, contexto y tiempo.",
+    hint: "Equilibrio entre precision, fuentes y latencia.",
   },
   precise: {
     model: "gemma3:4b",
@@ -43,13 +48,51 @@ const PROFILE_PRESETS = {
     maxChunkChars: 780,
     maxPredict: 560,
     numCtx: 3072,
+    temperature: 0.05,
     rerank: false,
-    hint: "Mas fuentes y contexto para preguntas complejas.",
+    hint: "Mas contexto para comparaciones o preguntas legales.",
+  },
+  expert: {
+    model: "gemma3:4b",
+    topK: 7,
+    maxChunkChars: 980,
+    maxPredict: 760,
+    numCtx: 4096,
+    temperature: 0.03,
+    rerank: false,
+    hint: "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
   },
 };
 
 function activeProfile() {
   return PROFILE_PRESETS[profileSelect.value] ?? PROFILE_PRESETS.normal;
+}
+
+function syncProfiles(profiles = {}) {
+  const labels = {
+    fast: "Rapida",
+    normal: "Normal",
+    precise: "Precisa",
+    expert: "Tecnica",
+  };
+  for (const [key, value] of Object.entries(profiles)) {
+    PROFILE_PRESETS[key] = {
+      model: value.model ?? PROFILE_PRESETS[key]?.model ?? "qwen2.5:3b-instruct",
+      topK: value.top_k ?? PROFILE_PRESETS[key]?.topK ?? 3,
+      maxChunkChars: value.max_chunk_chars ?? PROFILE_PRESETS[key]?.maxChunkChars ?? 520,
+      maxPredict: value.num_predict ?? PROFILE_PRESETS[key]?.maxPredict ?? 280,
+      numCtx: value.num_ctx ?? PROFILE_PRESETS[key]?.numCtx ?? 2048,
+      temperature: value.temperature ?? PROFILE_PRESETS[key]?.temperature ?? 0.1,
+      rerank: value.enable_rerank ?? PROFILE_PRESETS[key]?.rerank ?? false,
+      hint: value.hint ?? PROFILE_PRESETS[key]?.hint ?? "",
+    };
+    if (![...profileSelect.options].some((option) => option.value === key)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = value.label ?? labels[key] ?? key;
+      profileSelect.appendChild(option);
+    }
+  }
 }
 
 function selectModelIfAvailable(modelName) {
@@ -205,10 +248,78 @@ function formatDuration(seconds) {
   return `${rounded} ${rounded === 1 ? "segundo" : "segundos"}`;
 }
 
+function formatWh(value) {
+  const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
+  if (safeValue < 1) return `${(safeValue * 1000).toFixed(0)} mWh`;
+  return `${safeValue.toFixed(2)} Wh`;
+}
+
+function formatGrams(value) {
+  const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
+  if (safeValue < 1) return `${(safeValue * 1000).toFixed(0)} mg CO2e`;
+  return `${safeValue.toFixed(2)} g CO2e`;
+}
+
+function formatWater(valueLiters) {
+  const safeValue = Number.isFinite(valueLiters) ? Math.max(0, valueLiters) : 0;
+  if (safeValue < 1) return `${(safeValue * 1000).toFixed(1)} ml`;
+  return `${safeValue.toFixed(2)} L`;
+}
+
+function formatRange(values, formatter) {
+  if (!Array.isArray(values) || values.length < 2) return "";
+  return `${formatter(values[0])}-${formatter(values[1])}`;
+}
+
+function getEcoSavingsText(impact) {
+  if (!impact) return "";
+  const waterSaved = impact.saved_water_l_range ? impact.saved_water_l_range[1] : 0;
+  const co2Saved = impact.saved_co2e_g_range ? impact.saved_co2e_g_range[1] : 0;
+
+  if (waterSaved > 0) {
+    const ml = (waterSaved * 1000).toFixed(0);
+    return `🌿 Esta consulta: +${ml} ml de agua ahorrados vs. la nube.`;
+  } else if (co2Saved > 0) {
+    const mg = (co2Saved * 1000).toFixed(0);
+    return `🌿 Esta consulta: ${mg} mg de CO2e ahorrados.`;
+  }
+  return "🌿 Consulta local de bajo impacto.";
+}
+
+function addWaterSaving(impact) {
+  if (!impact) return;
+  const waterSavedL = impact.saved_water_l_range ? impact.saved_water_l_range[1] : 0;
+  if (waterSavedL <= 0) return;
+
+  const addedMl = Math.round(waterSavedL * 1000);
+  totalWaterSavedMl += addedMl;
+
+  const counterEl = document.getElementById("waterCounter");
+  const valueEl = document.getElementById("waterCounterValue");
+  if (!counterEl || !valueEl) return;
+
+  const display = totalWaterSavedMl >= 1000
+    ? `${(totalWaterSavedMl / 1000).toFixed(2)} L`
+    : `${totalWaterSavedMl} ml`;
+
+  valueEl.textContent = display;
+  counterEl.style.display = "flex";
+
+  // Bump animation
+  counterEl.classList.remove("water-counter-bump");
+  void counterEl.offsetWidth;
+  counterEl.classList.add("water-counter-bump");
+}
+
 function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) {
   const article = body.messageArticle || body.closest(".message");
   if (!article || article.querySelector(".answer-footer")) {
     return;
+  }
+
+  // Accumulate water savings in the bottom counter (no badge in chat)
+  if (timings.impact) {
+    addWaterSaving(timings.impact);
   }
 
   const elapsedSeconds = timings.elapsed_seconds ?? 0;
@@ -260,64 +371,47 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
 function renderStatus(data) {
   const chunkCount = data.chunk_count ?? 0;
   const qdrantCount = data.qdrant_count ?? 0;
-  const documentCount = data.document_count ?? 0;
   const backend = data.vector_backend === "qdrant" ? "Qdrant" : "SQLite";
   const usingQdrant = data.vector_backend === "qdrant" && data.qdrant_count != null;
   const visibleChunks = usingQdrant ? qdrantCount : chunkCount;
+  
   statusLine.textContent = `Indice: ${backend} (${visibleChunks} chunks)`;
   indexStats.replaceChildren();
 
-  const total = document.createElement("div");
-  total.className = "stat-line";
-  total.innerHTML = `<strong>${backend}</strong><span>${visibleChunks} chunks</span>`;
-  indexStats.appendChild(total);
+  // Impact summary in sidebar (simplified)
+  const assumptions = data.impact_assumptions ?? {};
+  const impactCard = document.createElement("div");
+  impactCard.className = "impact-summary-card";
+  impactCard.innerHTML = `
+    <div class="eco-leaf">🍃</div>
+    <div class="impact-info">
+      <strong>Impacto Local</strong>
+      <span>${assumptions.local_active_watts ?? 75}W activos</span>
+      <small>Ahorro vs Cloud: ${formatWater(assumptions.frontier_water_l_low ?? 0.01)} - ${formatWater(assumptions.frontier_water_l_high ?? 0.05)} agua/query</small>
+    </div>
+  `;
+  indexStats.appendChild(impactCard);
 
-  const local = document.createElement("div");
-  local.className = "stat-line";
-  local.innerHTML = usingQdrant
-    ? `<strong>${documentCount} docs metadata</strong><span>SQLite respaldo</span>`
-    : `<strong>${documentCount} docs SQLite</strong><span>${chunkCount} chunks</span>`;
-  indexStats.appendChild(local);
-
-  const runtime = data.ollama_runtime ?? {};
-  const acceleration = data.acceleration ?? {};
-  const accel = document.createElement("div");
-  accel.className = "stat-line runtime-line";
-  const accelTitle = document.createElement("strong");
-  accelTitle.textContent = "Aceleracion";
-  const accelMode = document.createElement("span");
-  accelMode.textContent = acceleration.safe_mode ? "Auto seguro" : `num_gpu=${acceleration.configured_num_gpu}`;
-  const accelNote = document.createElement("small");
-  accelNote.textContent = acceleration.summary ?? "Ollama en configuracion local";
-  accel.append(accelTitle, accelMode, accelNote);
-  indexStats.appendChild(accel);
-
-  const params = document.createElement("div");
-  params.className = "stat-line runtime-line";
-  const paramsTitle = document.createElement("strong");
-  paramsTitle.textContent = "Ollama";
-  const paramsThreads = document.createElement("span");
-  paramsThreads.textContent = `${runtime.num_thread ?? "-"} hilos`;
-  const paramsNote = document.createElement("small");
-  const translationMode = runtime.query_translation ? "trad ON" : "trad OFF";
-  paramsNote.textContent = `ctx ${runtime.num_ctx ?? "-"} · salida ${runtime.num_predict ?? "-"} · keep ${runtime.keep_alive ?? "-"} · ${translationMode}`;
-  params.append(paramsTitle, paramsThreads, paramsNote);
-  indexStats.appendChild(params);
-
+  // Documents list
   const sourceRows = usingQdrant && data.qdrant_sources?.length
     ? data.qdrant_sources
     : data.sources ?? [];
-  for (const source of sourceRows) {
-    const row = document.createElement("div");
-    row.className = "source-chip";
-    const name = document.createElement("strong");
-    name.textContent = source.source_file;
-    const chunks = document.createElement("span");
-    const model = document.createElement("small");
-    chunks.textContent = `${source.chunks} chunks`;
-    model.textContent = source.embedding_model ?? "";
-    row.append(name, chunks, model);
-    indexStats.appendChild(row);
+  
+  if (sourceRows.length > 0) {
+    const docsHeader = document.createElement("h3");
+    docsHeader.textContent = "Documentos";
+    docsHeader.className = "sidebar-subtitle";
+    indexStats.appendChild(docsHeader);
+    
+    for (const source of sourceRows) {
+      const row = document.createElement("div");
+      row.className = "source-chip-compact";
+      row.innerHTML = `
+        <strong>${source.source_file}</strong>
+        <span>${source.chunks} chunks</span>
+      `;
+      indexStats.appendChild(row);
+    }
   }
 }
 
@@ -347,6 +441,7 @@ async function loadModels() {
   try {
     const response = await fetch("/api/models");
     const data = await response.json();
+    syncProfiles(data.response_profiles ?? {});
     replaceSelectOptions(modelInput, data.chat_models ?? [], "qwen2.5:3b-instruct", false);
     replaceSelectOptions(
       embeddingInput,
@@ -372,6 +467,7 @@ function payloadFor(question) {
     maxChunkChars: Number(chunkInput.value),
     maxPredict: profile.maxPredict,
     numCtx: profile.numCtx,
+    temperature: profile.temperature,
     model: modelInput.value.trim(),
     embeddingModel: embeddingInput.value.trim(),
     enableRerank: modeSelect.value !== "context" && rerankInput.checked,
@@ -492,6 +588,11 @@ clearButton.addEventListener("click", () => {
   sourceRail.replaceChildren();
   const sourceContainer = document.getElementById("sourceContainer");
   if (sourceContainer) sourceContainer.style.display = "none";
+  const waterCounter = document.getElementById("waterCounter");
+  if (waterCounter) waterCounter.style.display = "none";
+  const waterCounterValue = document.getElementById("waterCounterValue");
+  if (waterCounterValue) waterCounterValue.textContent = "0 ml";
+  totalWaterSavedMl = 0;
   retrievalLine.textContent = "Sesion local";
   addMessage("assistant", "Listo. Pregunta por reglas NBA o CBA y te doy una respuesta con fuentes verificables.");
 });

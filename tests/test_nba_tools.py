@@ -17,6 +17,7 @@ from ragcore.nba_tools import (  # noqa: E402
     detect_nba_api_intent,
     deterministic_api_answer,
     find_team,
+    maybe_fetch_nba_api,
     nba_api_results_to_prompt,
     nba_api_results_to_dict,
 )
@@ -67,6 +68,19 @@ class NbaToolsTests(unittest.TestCase):
         )
         self.assertIsNone(
             detect_nba_api_intent("Que es una violacion de pasos segun las reglas?")
+        )
+        self.assertIsNone(
+            detect_nba_api_intent(
+                "Que medidas tiene la NBA para evitar que los equipos consigan demasiado poder baloncestistico?"
+            )
+        )
+
+    def test_missing_nba_api_dependency_does_not_break_policy_questions(self) -> None:
+        self.assertEqual(
+            maybe_fetch_nba_api(
+                "Que medidas tiene la NBA para evitar que los equipos consigan demasiado poder baloncestistico?"
+            ),
+            [],
         )
 
     def test_team_detection_does_not_treat_spanish_por_as_portland(self) -> None:

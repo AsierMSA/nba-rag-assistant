@@ -27,6 +27,8 @@ from rag_core import (  # noqa: E402
     answer_with_context_stream,
     compress_chunk_for_question,
     index_stats,
+    estimate_query_impact,
+    impact_assumptions,
     local_acceleration_status,
     model_catalog,
     ollama_runtime_config,
@@ -36,6 +38,7 @@ from rag_core import (  # noqa: E402
     qdrant_source_stats,
     retrieve_context,
     resolve_vector_backend,
+    response_profile_catalog,
 )
 from ragcore.nba_tools import (  # noqa: E402
     deterministic_api_answer,
@@ -90,6 +93,7 @@ def runtime_status() -> dict:
             "qdrant_sources": [],
             "ollama_runtime": ollama_runtime_config(),
             "acceleration": local_acceleration_status(),
+            "impact_assumptions": impact_assumptions(),
         }
     )
     if qdrant_available:
@@ -206,18 +210,32 @@ class RagWebHandler(BaseHTTPRequestHandler):
 
             mode = str(payload.get("mode", "answer"))
             response_profile = str(payload.get("responseProfile", "normal")).strip() or "normal"
+            profile_catalog = response_profile_catalog()
+            if response_profile not in profile_catalog:
+                response_profile = "normal"
+            profile_config = profile_catalog.get(response_profile, profile_catalog["normal"])
             source = str(payload.get("source", "auto"))
-            top_k = bounded_int(payload.get("topK"), 5, 1, 10)
-            max_chunk_chars = bounded_int(payload.get("maxChunkChars"), 450, 160, 1400)
-            max_predict = bounded_int(payload.get("maxPredict"), 360, 64, 2048)
-            num_ctx = bounded_int(payload.get("numCtx"), 2048, 512, 8192)
-            temperature = bounded_float(payload.get("temperature"), 0.1, 0.0, 1.0)
-            model = str(payload.get("model") or DEFAULT_CHAT_MODEL).strip()
+            top_k = bounded_int(payload.get("topK"), int(profile_config["top_k"]), 1, 10)
+            max_chunk_chars = bounded_int(
+                payload.get("maxChunkChars"),
+                int(profile_config["max_chunk_chars"]),
+                160,
+                1600,
+            )
+            max_predict = bounded_int(payload.get("maxPredict"), int(profile_config["num_predict"]), 64, 2048)
+            num_ctx = bounded_int(payload.get("numCtx"), int(profile_config["num_ctx"]), 512, 8192)
+            temperature = bounded_float(
+                payload.get("temperature"),
+                float(profile_config.get("temperature", 0.1)),
+                0.0,
+                1.0,
+            )
+            model = str(payload.get("model") or profile_config.get("model") or DEFAULT_CHAT_MODEL).strip()
             embedding_model = str(
                 payload.get("embeddingModel") or DEFAULT_EMBED_MODEL
             ).strip()
             use_mmr = bool(payload.get("useMMR", True))
-            enable_rerank = bool(payload.get("enableRerank", False))
+            enable_rerank = bool(payload.get("enableRerank", profile_config.get("enable_rerank", False)))
             if mode == "context":
                 enable_rerank = False
             mmr_lambda_raw = payload.get("mmrLambda")
@@ -316,13 +334,21 @@ class RagWebHandler(BaseHTTPRequestHandler):
             )
 
             if mode == "context":
+                elapsed_seconds = time.perf_counter() - started_at
                 self.write_event(
                     {
                         "type": "done",
-                        "elapsed_seconds": time.perf_counter() - started_at,
+                        "elapsed_seconds": elapsed_seconds,
                         "retrieval_seconds": retrieval_elapsed,
                         "api_seconds": api_elapsed,
                         "generation_seconds": 0.0,
+                        "impact": estimate_query_impact(
+                            elapsed_seconds=elapsed_seconds,
+                            retrieval_seconds=retrieval_elapsed,
+                            generation_seconds=0.0,
+                            embedding_model=embedding_model,
+                            used_api=bool(api_results),
+                        ),
                     }
                 )
                 return
@@ -331,13 +357,22 @@ class RagWebHandler(BaseHTTPRequestHandler):
             if direct_api_answer and not contexts:
                 generation_started_at = time.perf_counter()
                 self.write_event({"type": "token", "token": direct_api_answer})
+                generation_seconds = time.perf_counter() - generation_started_at
+                elapsed_seconds = time.perf_counter() - started_at
                 self.write_event(
                     {
                         "type": "done",
-                        "elapsed_seconds": time.perf_counter() - started_at,
+                        "elapsed_seconds": elapsed_seconds,
                         "retrieval_seconds": retrieval_elapsed,
                         "api_seconds": api_elapsed,
-                        "generation_seconds": time.perf_counter() - generation_started_at,
+                        "generation_seconds": generation_seconds,
+                        "impact": estimate_query_impact(
+                            elapsed_seconds=elapsed_seconds,
+                            retrieval_seconds=retrieval_elapsed,
+                            generation_seconds=generation_seconds,
+                            embedding_model=embedding_model,
+                            used_api=bool(api_results),
+                        ),
                     }
                 )
                 return
@@ -351,15 +386,25 @@ class RagWebHandler(BaseHTTPRequestHandler):
                 retrieval_question=retrieval_question,
                 generation_overrides=generation_overrides,
                 api_context=api_context,
+                response_profile=response_profile,
             ):
                 self.write_event({"type": "token", "token": token})
+            generation_seconds = time.perf_counter() - generation_started_at
+            elapsed_seconds = time.perf_counter() - started_at
             self.write_event(
                 {
                     "type": "done",
-                    "elapsed_seconds": time.perf_counter() - started_at,
+                    "elapsed_seconds": elapsed_seconds,
                     "retrieval_seconds": retrieval_elapsed,
                     "api_seconds": api_elapsed,
-                    "generation_seconds": time.perf_counter() - generation_started_at,
+                    "generation_seconds": generation_seconds,
+                    "impact": estimate_query_impact(
+                        elapsed_seconds=elapsed_seconds,
+                        retrieval_seconds=retrieval_elapsed,
+                        generation_seconds=generation_seconds,
+                        embedding_model=embedding_model,
+                        used_api=bool(api_results),
+                    ),
                 }
             )
         except Exception as exc:  # noqa: BLE001

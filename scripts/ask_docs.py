@@ -23,6 +23,7 @@ from rag_core import (  # noqa: E402
     compress_chunk_for_question,
     retrieve_context,
     qdrant_is_available,
+    response_profile_catalog,
 )
 from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG  # noqa: E402
 
@@ -76,6 +77,12 @@ def main() -> int:
         help=f"Modelo de Ollama para generar la respuesta. Por defecto: {DEFAULT_CHAT_MODEL}",
     )
     parser.add_argument(
+        "--profile",
+        choices=sorted(response_profile_catalog()),
+        default="normal",
+        help="Perfil de respuesta: fast, normal, precise o expert. Por defecto: normal",
+    )
+    parser.add_argument(
         "--embedding-model",
         default=DEFAULT_EMBED_MODEL,
         help=(
@@ -121,6 +128,25 @@ def main() -> int:
         default=None,
         help="Modelo para re-ranking (si se activa). Por defecto: el mismo que --model.",
     )
+    parser.add_argument(
+        "--no-hybrid",
+        action="store_true",
+        help="Desactiva retrieval hibrido FTS5 + vectorial para esta consulta.",
+    )
+    parser.add_argument(
+        "--fts-candidates",
+        type=int,
+        default=None,
+        help="Candidatos textuales FTS5 para fusionar con el ranking vectorial. Por defecto: auto.",
+    )
+    parser.add_argument(
+        "--specialized-reranker-model",
+        default=None,
+        help=(
+            "Modelo CrossEncoder opcional para reranking especializado "
+            "(requiere sentence-transformers)."
+        ),
+    )
     args = parser.parse_args()
     if args.top_k <= 0:
         parser.error("--top-k debe ser mayor que cero")
@@ -130,6 +156,8 @@ def main() -> int:
         parser.error("--mmr-lambda debe estar entre 0.0 y 1.0")
     if args.preselect is not None and args.preselect <= 0:
         parser.error("--preselect debe ser mayor que cero")
+    if args.fts_candidates is not None and args.fts_candidates < 0:
+        parser.error("--fts-candidates no puede ser negativo")
 
     managed_qdrant: ManagedQdrant | None = None
     try:
@@ -144,11 +172,16 @@ def main() -> int:
             "use_mmr": not args.no_mmr,
             "enable_llm_rerank": bool(args.rerank and not args.no_rerank),
             "rerank_model": args.rerank_model or args.model,
+            "enable_hybrid_retrieval": not args.no_hybrid,
         }
         if args.mmr_lambda is not None:
             extra_kwargs["mmr_lambda"] = args.mmr_lambda
         if args.preselect is not None:
             extra_kwargs["preselect_candidates"] = args.preselect
+        if args.fts_candidates is not None:
+            extra_kwargs["fts_candidates"] = args.fts_candidates
+        if args.specialized_reranker_model is not None:
+            extra_kwargs["specialized_reranker_model"] = args.specialized_reranker_model
         result = retrieve_context(
             question=args.question,
             top_k=args.top_k,
@@ -187,6 +220,7 @@ def main() -> int:
                 model=args.model,
                 max_chunk_chars=args.max_chunk_chars,
                 retrieval_question=result.retrieval_question,
+                response_profile=args.profile,
             )
             print(answer)
         else:
@@ -196,6 +230,7 @@ def main() -> int:
                 model=args.model,
                 max_chunk_chars=args.max_chunk_chars,
                 retrieval_question=result.retrieval_question,
+                response_profile=args.profile,
             ):
                 print(token, end="", flush=True)
             print()

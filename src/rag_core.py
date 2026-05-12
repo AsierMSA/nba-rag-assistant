@@ -66,9 +66,11 @@ from ragcore.sqlite_store import (  # noqa: F401
     index_stats,
     init_db,
     replace_document_chunks,
+    search_chunks_fts,
     store_chunks,
     upsert_document_state,
 )
+from ragcore.impact import estimate_query_impact, impact_assumptions  # noqa: F401
 
 
 def resolve_vector_backend(backend: str | None = None) -> str:
@@ -270,6 +272,9 @@ def ollama_runtime_config() -> dict:
         "num_gpu": OLLAMA_NUM_GPU,
         "keep_alive": OLLAMA_KEEP_ALIVE,
         "query_translation": ENABLE_QUERY_TRANSLATION,
+        "hybrid_retrieval": ENABLE_HYBRID_RETRIEVAL,
+        "fts_candidates": FTS_CANDIDATES,
+        "specialized_reranker_model": SPECIALIZED_RERANKER_MODEL,
     }
 
 
@@ -500,6 +505,23 @@ def embed_text(
     )[0]
 
 
+@lru_cache(maxsize=QUERY_EMBED_CACHE_SIZE)
+def cached_retrieval_embedding(text: str, model: str) -> tuple[float, ...]:
+    return tuple(
+        embed_text(
+            text,
+            model=model,
+            task_type="RETRIEVAL_QUERY",
+        )
+    )
+
+
+def embed_retrieval_query(text: str, model: str) -> list[float]:
+    if QUERY_EMBED_CACHE_SIZE <= 0:
+        return embed_text(text, model=model, task_type="RETRIEVAL_QUERY")
+    return list(cached_retrieval_embedding(text, model))
+
+
 def build_local_embedding_inputs(
     texts: list[str],
     titles: list[str | None] | None,
@@ -594,6 +616,11 @@ def retrieve_context(
     enable_llm_rerank: bool = DEFAULT_ENABLE_LLM_RERANK,
     rerank_candidates: int = DEFAULT_RERANK_CANDIDATES,
     rerank_model: str | None = None,
+    specialized_reranker_model: str | None = SPECIALIZED_RERANKER_MODEL,
+    specialized_reranker_candidates: int = SPECIALIZED_RERANKER_CANDIDATES,
+    enable_hybrid_retrieval: bool = ENABLE_HYBRID_RETRIEVAL,
+    fts_candidates: int = FTS_CANDIDATES,
+    rrf_k: int = RRF_K,
     vector_backend: str = DEFAULT_VECTOR_BACKEND,
 ) -> RetrievalResult:
     if top_k <= 0:
@@ -608,6 +635,12 @@ def retrieve_context(
         raise RagError("preselect_candidates debe ser mayor que cero.")
     if rerank_candidates <= 0:
         raise RagError("rerank_candidates debe ser mayor que cero.")
+    if specialized_reranker_candidates <= 0:
+        raise RagError("specialized_reranker_candidates debe ser mayor que cero.")
+    if fts_candidates < 0:
+        raise RagError("fts_candidates no puede ser negativo.")
+    if rrf_k <= 0:
+        raise RagError("rrf_k debe ser mayor que cero.")
 
     resolved_backend = resolve_vector_backend(vector_backend)
     source_preference = detect_source_preference(question) if source == "auto" else source
@@ -659,11 +692,18 @@ def retrieve_context(
         ensure_embedding_model_matches_index(resolved_embedding_model, db_path)
 
     vector_search_question = build_vector_search_query(retrieval_question)
-    question_embedding = embed_text(
+    question_embedding = embed_retrieval_query(
         vector_search_question,
         model=resolved_embedding_model,
-        task_type="RETRIEVAL_QUERY",
     )
+    hybrid_fts_candidates = []
+    if enable_hybrid_retrieval and fts_candidates > 0:
+        hybrid_fts_candidates = search_chunks_fts(
+            retrieval_question,
+            limit=fts_candidates,
+            source_preference=source_preference,
+            db_path=db_path,
+        )
     if resolved_backend == "qdrant":
         candidates = qdrant_search_candidates(
             question_embedding=question_embedding,
@@ -671,6 +711,11 @@ def retrieve_context(
             source_preference=source_preference,
             embedding_model=resolved_embedding_model,
         )
+        if hybrid_fts_candidates:
+            candidates = reciprocal_rank_fusion(
+                [candidates, hybrid_fts_candidates],
+                rrf_k=rrf_k,
+            )
         total_chunks = qdrant_count(embedding_model=resolved_embedding_model)
         selected = rank_chunks(
             question=retrieval_question,
@@ -687,15 +732,39 @@ def retrieve_context(
         if not chunks:
             raise RagError("No hay chunks indexados. Ejecuta primero scripts/ingest_docs.py.")
         total_chunks = len(chunks)
+        candidates = reciprocal_rank_fusion(
+            [
+                rank_chunks(
+                    question=retrieval_question,
+                    question_embedding=question_embedding,
+                    chunks=chunks,
+                    top_k=min(max(preselect_candidates, top_k), len(chunks)),
+                    source_preference=source_preference,
+                    use_mmr=False,
+                    preselect_candidates=max(preselect_candidates, top_k),
+                ),
+                hybrid_fts_candidates,
+            ],
+            rrf_k=rrf_k,
+        ) if hybrid_fts_candidates else chunks
         selected = rank_chunks(
             question=retrieval_question,
             question_embedding=question_embedding,
-            chunks=chunks,
+            chunks=candidates,
             top_k=top_k,
             source_preference=source_preference,
             use_mmr=use_mmr,
             mmr_lambda=mmr_lambda,
             preselect_candidates=preselect_candidates,
+        )
+
+    if specialized_reranker_model and selected:
+        selected = rerank_chunks_with_specialized_model(
+            question=question,
+            chunks=selected,
+            max_chunk_chars=max_chunk_chars,
+            model=specialized_reranker_model,
+            candidate_limit=min(specialized_reranker_candidates, len(selected)),
         )
 
     if enable_llm_rerank and selected and not (definition_context and is_glossary_context(definition_context)):
@@ -770,6 +839,7 @@ def answer_with_context(
     retrieval_question: str | None = None,
     generation_overrides: dict | None = None,
     api_context: str = "",
+    response_profile: str = "normal",
 ) -> str:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -783,6 +853,7 @@ def answer_with_context(
         context_blocks,
         retrieval_question,
         api_context=api_context,
+        response_profile=response_profile,
     )
     data = ollama_request(
         "/api/generate",
@@ -808,6 +879,7 @@ def answer_with_context_stream(
     retrieval_question: str | None = None,
     generation_overrides: dict | None = None,
     api_context: str = "",
+    response_profile: str = "normal",
 ) -> Iterator[str]:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -821,6 +893,7 @@ def answer_with_context_stream(
         context_blocks,
         retrieval_question,
         api_context=api_context,
+        response_profile=response_profile,
     )
     answer_parts = []
     for payload in ollama_stream(
@@ -870,6 +943,7 @@ def build_answer_prompt(
     context_blocks: list[str],
     retrieval_question: str | None = None,
     api_context: str = "",
+    response_profile: str = "normal",
 ) -> str:
     language_instruction = (
         "Responde en espanol. "
@@ -896,6 +970,7 @@ def build_answer_prompt(
             "o estadísticas actuales. No los cites como PDF; si los mencionas, usa la etiqueta "
             "[NBA API N]."
         )
+    profile_instruction = response_profile_instruction(response_profile)
     return (
         "Eres un experto en reglas NBA, CBA y datos estadísticos NBA. Responde usando SOLO el contexto proporcionado.\n"
         "Reglas de respuesta:\n"
@@ -925,6 +1000,7 @@ def build_answer_prompt(
         "- Cita solo con etiquetas [Fuente N]; no copies nombres de PDF ni paginas en el cuerpo. "
         "Para datos vivos usa etiquetas [NBA API N]. No copies nombres de PDF ni paginas en el cuerpo. "
         "No añadas una seccion final llamada 'Fuentes'; la interfaz ya muestra las fuentes.\n"
+        f"{profile_instruction}"
         f"{language_instruction}"
         "Trata equivalentes espanol/ingles como el mismo concepto. Prioriza PDFs sobre glosario cuando se pregunte por documentos.\n\n"
         f"{normalization_note}{equivalence_note}"
@@ -932,6 +1008,29 @@ def build_answer_prompt(
         f"{live_context_block}\n\n"
         f"Pregunta original: {question}\n"
         f"Pregunta normalizada: {retrieval_question or question}"
+    )
+
+
+def response_profile_instruction(response_profile: str) -> str:
+    normalized = (response_profile or "normal").strip().lower()
+    if normalized == "fast":
+        return (
+            "- Perfil Rapida: prioriza respuesta directa, una idea principal y cero contexto accesorio.\n"
+        )
+    if normalized == "precise":
+        return (
+            "- Perfil Precisa: incluye condiciones, excepciones relevantes y una comparacion compacta cuando ayude.\n"
+        )
+    if normalized == "expert":
+        return (
+            "- Perfil Tecnica: responde para alguien que ya entiende la NBA. Usa terminologia tecnica "
+            "sin simplificar en exceso: cap hold, apron, exception, Team Salary, Tax Level, Bird rights, "
+            "restricted/free agency, Rule/Section o Article/Section si aparecen en el contexto.\n"
+            "- En modo tecnico, separa regla base, excepciones/condiciones y efecto practico si el contexto lo permite. "
+            "Si falta una cifra, threshold o condicion exacta, dilo en vez de inferirla.\n"
+        )
+    return (
+        "- Perfil Normal: equilibra claridad y detalle, con una respuesta suficiente para uso diario.\n"
     )
 
 
@@ -1317,13 +1416,21 @@ def lexical_overlap_score(question: str, content: str) -> float:
         "salary cap",
         "luxury tax",
         "tax level",
+        "first apron",
+        "second apron",
+        "tax apron",
         "required to pay a tax",
         "team salary exceeds the tax level",
         "maximum allowable team salary",
+        "minimum team salary",
+        "free agent amount",
+        "traded player exception",
         "coach's challenge",
         "instant replay review",
         "qualifying offer",
+        "right of first refusal",
         "restricted free agent",
+        "qualifying veteran free agent exception",
         "play-in",
         "in-season tournament",
         "nba cup",
@@ -1363,6 +1470,11 @@ def topic_focus_score(question: str, content: str) -> float:
         "exceeds the tax level",
         "tax level",
         "apron",
+        "first apron",
+        "second apron",
+        "free agent amount",
+        "right of first refusal",
+        "traded player exception",
         "exception",
         "section",
         "rule no.",
@@ -1543,6 +1655,49 @@ def definition_target_variants(
     return variants
 
 
+def chunk_identity(chunk: ChunkRecord) -> tuple[str, int, int, int]:
+    return (
+        chunk.source_file,
+        chunk.page_start,
+        chunk.page_end,
+        chunk.chunk_index,
+    )
+
+
+def merge_chunk_records(left: ChunkRecord, right: ChunkRecord) -> ChunkRecord:
+    embedding = left.embedding or right.embedding
+    content = left.content if len(left.content) >= len(right.content) else right.content
+    return ChunkRecord(
+        source_file=left.source_file,
+        page_start=left.page_start,
+        page_end=left.page_end,
+        chunk_index=left.chunk_index,
+        content=content,
+        embedding=embedding,
+        score=max(left.score, right.score),
+    )
+
+
+def reciprocal_rank_fusion(
+    rankings: list[list[ChunkRecord]],
+    rrf_k: int = RRF_K,
+) -> list[ChunkRecord]:
+    fused_scores: dict[tuple[str, int, int, int], float] = {}
+    merged_records: dict[tuple[str, int, int, int], ChunkRecord] = {}
+
+    for ranking in rankings:
+        for rank, chunk in enumerate(ranking, start=1):
+            key = chunk_identity(chunk)
+            fused_scores[key] = fused_scores.get(key, 0.0) + (1.0 / (rrf_k + rank))
+            if key in merged_records:
+                merged_records[key] = merge_chunk_records(merged_records[key], chunk)
+            else:
+                merged_records[key] = chunk
+
+    ordered_keys = sorted(fused_scores, key=lambda key: fused_scores[key], reverse=True)
+    return [merged_records[key] for key in ordered_keys]
+
+
 def rank_chunks(
     question: str,
     question_embedding: list[float],
@@ -1607,6 +1762,50 @@ def rank_chunks(
             continue
         selected.append(best)
     return selected
+
+
+@lru_cache(maxsize=2)
+def load_specialized_reranker(model: str):
+    try:
+        from sentence_transformers import CrossEncoder  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        raise RagError(
+            "Falta sentence-transformers para usar RAG_SPECIALIZED_RERANKER_MODEL. "
+            "Instala la dependencia o deja la variable vacia."
+        ) from exc
+    return CrossEncoder(model)
+
+
+def rerank_chunks_with_specialized_model(
+    question: str,
+    chunks: list[ChunkRecord],
+    max_chunk_chars: int,
+    model: str,
+    candidate_limit: int = 12,
+) -> list[ChunkRecord]:
+    if not chunks or not model.strip():
+        return chunks
+    limit = max(1, min(candidate_limit, len(chunks)))
+    candidates = chunks[:limit]
+    try:
+        reranker = load_specialized_reranker(model.strip())
+        pairs = [
+            (question, compress_chunk_for_question(question, chunk.content, max_chunk_chars))
+            for chunk in candidates
+        ]
+        scores = [float(score) for score in reranker.predict(pairs)]
+    except Exception:
+        return chunks
+
+    ordered = [
+        chunk
+        for _, chunk in sorted(
+            zip(scores, candidates),
+            key=lambda item: item[0],
+            reverse=True,
+        )
+    ]
+    return [*ordered, *chunks[limit:]]
 
 
 def rerank_chunks_with_llm(

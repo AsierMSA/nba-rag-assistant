@@ -203,6 +203,35 @@ latencia en una consulta concreta, activa el re-ranking:
 python3 scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7 --rerank
 ```
 
+La recuperacion tambien puede usar modo hibrido: ranking vectorial + busqueda
+exacta SQLite FTS5 fusionados con Reciprocal Rank Fusion (RRF). Esta activado
+por defecto y ayuda con consultas que contienen terminos legales exactos como
+`Article VII`, `Rule No. 10`, `Second Apron` o `Tax Level`.
+
+```bash
+python3 scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --source cba
+python3 scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --source cba --no-hybrid
+python3 scripts/ask_docs.py "Que dice Rule No. 10 sobre traveling?" --source rules --fts-candidates 60
+```
+
+Si usas Qdrant, la ingesta conserva tambien una copia local de chunks en SQLite
+para el indice textual FTS5. Qdrant sigue siendo el backend vectorial principal.
+
+Reranker especializado opcional:
+
+```env
+RAG_SPECIALIZED_RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
+RAG_SPECIALIZED_RERANKER_CANDIDATES=16
+```
+
+Este reranker requiere instalar `sentence-transformers`. Si no esta instalado o
+el modelo falla al cargar, el sistema sigue con el ranking normal sin romper la
+consulta. Para consultas puntuales tambien puedes pasarlo desde CLI:
+
+```bash
+python3 scripts/ask_docs.py "Compara luxury tax y salary cap" --source cba --specialized-reranker-model cross-encoder/ms-marco-MiniLM-L-6-v2
+```
+
 Forzar el PDF de reglas o el CBA:
 
 ```bash
@@ -258,9 +287,12 @@ Perfiles recomendados de respuesta:
 - **Normal**: equilibrio entre foco y detalle. Recomendado para uso diario.
 - **Precisa**: mas contexto y salida mas amplia. Util para comparaciones o
   preguntas legales con varias condiciones.
+- **Tecnica**: mas contexto y prompt experto para usuarios que ya manejan
+  salary cap, aprons, excepciones, RFA, Bird rights o reglas por secciones.
 
 Los perfiles ajustan `top-k`, contexto, modelo sugerido y limite de salida por
-consulta sin cambiar tu `.env`.
+consulta sin cambiar tu `.env`. La UI manda el perfil al backend, asi que no es
+solo un preset visual: tambien cambia las instrucciones de respuesta.
 
 ## Rendimiento local y GPU
 
@@ -278,6 +310,12 @@ RAG_OLLAMA_NUM_CTX=2048
 RAG_OLLAMA_NUM_PREDICT=512
 RAG_OLLAMA_KEEP_ALIVE=5m
 RAG_ENABLE_QUERY_TRANSLATION=0
+RAG_QUERY_EMBED_CACHE_SIZE=512
+RAG_ENABLE_HYBRID_RETRIEVAL=1
+RAG_FTS_CANDIDATES=40
+RAG_RRF_K=60
+RAG_SPECIALIZED_RERANKER_MODEL=
+RAG_SPECIALIZED_RERANKER_CANDIDATES=16
 # Avanzado: dejar comentado mantiene autodeteccion segura.
 # RAG_OLLAMA_NUM_GPU=999
 ```
@@ -289,7 +327,65 @@ Consejos practicos:
 - Mantener `Rerank LLM` apagado ahorra una llamada extra al modelo.
 - Mantener `RAG_ENABLE_QUERY_TRANSLATION=0` evita una llamada previa de traduccion
   a Ollama; las consultas usan expansion bilingue determinista.
+- `RAG_QUERY_EMBED_CACHE_SIZE=512` reutiliza embeddings de preguntas repetidas
+  durante la sesion web, reduciendo llamadas a Gemini/Ollama.
+- `RAG_ENABLE_HYBRID_RETRIEVAL=1` combina Qdrant/SQLite vectorial con busqueda
+  textual FTS5 para mejorar terminos exactos sin una llamada extra al LLM.
 - Para comprobar uso real de iGPU Intel durante una respuesta: `intel_gpu_top`.
+
+## Impacto ambiental estimado
+
+La UI muestra un bloque **Impacto estimado** al final de cada respuesta. No es
+una medicion electrica real: calcula una aproximacion a partir del tiempo de
+recuperacion/generacion, una potencia local configurable y un rango de referencia
+para un LLM grande en cloud. El rango por defecto representa una consulta
+frontier/larga, no la media oficial de ChatGPT publicada por OpenAI.
+
+Por defecto usa supuestos conservadores y editables:
+
+```env
+RAG_IMPACT_LOCAL_ACTIVE_WATTS=75
+RAG_IMPACT_REMOTE_EMBED_WH=0.03
+RAG_IMPACT_GRID_KG_CO2_PER_KWH=0.18
+RAG_IMPACT_WATER_L_PER_KWH=1.8
+RAG_IMPACT_FRONTIER_LLM_WH_LOW=2
+RAG_IMPACT_FRONTIER_LLM_WH_HIGH=8
+RAG_IMPACT_FRONTIER_WATER_L_LOW=0.01
+RAG_IMPACT_FRONTIER_WATER_L_HIGH=0.05
+```
+
+Interpretacion:
+
+- `RAG local` estima Wh, gramos de CO2e y litros/ml de agua asociados a esa
+  consulta.
+- `Frente a LLM grande cloud` muestra un rango de ahorro aproximado frente a
+  el escenario cloud configurado. OpenAI ha publicado una media de ChatGPT de
+  0.34 Wh y 0.000085 galones de agua por consulta, pero esa cifra no desglosa
+  modelo, longitud ni tipo de tarea; Anthropic tampoco ofrece una tabla publica
+  equivalente por consulta. Por eso el proyecto lo presenta como rango
+  configurable, no como cifra absoluta.
+- Para defender el TFM, lo mas solido es medir tu equipo con un wattimetro o
+  herramienta de energia, actualizar `RAG_IMPACT_LOCAL_ACTIVE_WATTS`, y mantener
+  el rango cloud como escenario de comparacion.
+
+Referencias utiles para justificar la metodologia:
+
+- Li et al., [*Making AI Less Thirsty*](https://arxiv.org/abs/2304.03271)
+  (arXiv:2304.03271), propone estimar huella hidrica de IA y advierte que depende
+  de ubicacion, tiempo, WUE y energia.
+- Luccioni, Viguier y Ligozat,
+  [*Estimating the Carbon Footprint of BLOOM*](https://jmlr.org/papers/v24/23-0069.html)
+  (JMLR 2023), mide entrenamiento e inferencia y remarca la dificultad de estimar
+  carbono con precision.
+- Luccioni, Jernite y Strubell,
+  [*Power Hungry Processing*](https://arxiv.org/abs/2311.16863)
+  (FAccT 2024 / arXiv:2311.16863), compara coste energetico de inferencia en
+  sistemas de ML y muestra que los modelos generativos multiproposito son mas
+  costosos.
+- Sam Altman, [*The Gentle Singularity*](https://blog.samaltman.com/the-gentle-singularity)
+  (2025), publica la media citada para ChatGPT; [DCD](https://www.datacenterdynamics.com/en/news/sam-altman-chatgpt-queries-consume-034-watt-hours-of-electricity-and-0000085-gallons-of-water/)
+  resume caveats como que no se especifica tipo de consulta, entrenamiento ni
+  variacion entre centros de datos.
 
 ## Optimizaciones recientes
 
@@ -304,6 +400,14 @@ Consejos practicos:
   aceleracion local en la UI.
 - La UI incluye perfiles Rapida/Normal/Precisa y muestra conteos reales de
   Qdrant por documento cuando el backend vectorial esta activo.
+- Nuevo perfil **Tecnica** para respuestas mas utiles a usuarios con conocimiento
+  avanzado de CBA/reglas NBA.
+- La consulta cachea embeddings de pregunta repetida durante la sesion.
+- La UI muestra impacto estimado por respuesta: Wh, CO2e, agua y ahorro frente
+  a un rango configurable de LLM grande en cloud.
+- La recuperacion hibrida fusiona ranking vectorial y SQLite FTS5 con RRF.
+- Nuevo script `scripts/evaluate_answers.py` para medir QA: fuente/paginas,
+  terminos esperados, terminos prohibidos y citas validas.
 
 ## Tests
 
@@ -317,6 +421,13 @@ Evaluacion rapida de recuperacion contra Qdrant:
 
 ```bash
 python3 scripts/evaluate_retrieval.py
+```
+
+Evaluacion de respuestas con dataset QA:
+
+```bash
+python3 scripts/evaluate_answers.py --retrieval-only
+python3 scripts/evaluate_answers.py --model gemma3:4b --profile precise
 ```
 
 Chequeo de tipos con la configuracion movida a `config/`:

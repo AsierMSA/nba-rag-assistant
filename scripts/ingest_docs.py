@@ -46,7 +46,6 @@ from rag_core import (  # noqa: E402
     replace_document_chunks,
     resolve_embedding_model,
     resolve_vector_backend,
-    upsert_document_state,
 )
 
 DEFAULT_GOOGLE_BATCH_SIZE = 20
@@ -582,9 +581,7 @@ def main() -> int:
                     chunk_overlap=args.overlap,
                     collection=QDRANT_COLLECTION,
                 )
-                upsert_document_state(current_state)
-            else:
-                replace_document_chunks(current_state, records)
+            replace_document_chunks(current_state, records)
             reindexed_files += 1
             total_chunks += len(raw_chunks)
     except RagError as exc:

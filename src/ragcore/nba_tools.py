@@ -18,6 +18,24 @@ NBA_API_TIMEOUT_SECONDS = 12
 MAX_ROWS_FOR_PROMPT = 8
 _NBA_API_CACHE: dict[str, tuple[float, list["NbaApiResult"]]] = {}
 _ENDPOINT_CACHE: dict[str, tuple[float, Any]] = {}
+FALLBACK_ACTIVE_PLAYERS = (
+    {"id": 1630559, "full_name": "Austin Reaves"},
+    {"id": 1629029, "full_name": "Luka Doncic"},
+    {"id": 2544, "full_name": "LeBron James"},
+)
+FALLBACK_TEAMS = (
+    {"id": 1610612737, "full_name": "Atlanta Hawks", "nickname": "Hawks", "city": "Atlanta", "abbreviation": "ATL"},
+    {"id": 1610612738, "full_name": "Boston Celtics", "nickname": "Celtics", "city": "Boston", "abbreviation": "BOS"},
+    {"id": 1610612742, "full_name": "Dallas Mavericks", "nickname": "Mavericks", "city": "Dallas", "abbreviation": "DAL"},
+    {"id": 1610612744, "full_name": "Golden State Warriors", "nickname": "Warriors", "city": "Golden State", "abbreviation": "GSW"},
+    {"id": 1610612746, "full_name": "LA Clippers", "nickname": "Clippers", "city": "LA", "abbreviation": "LAC"},
+    {"id": 1610612747, "full_name": "Los Angeles Lakers", "nickname": "Lakers", "city": "Los Angeles", "abbreviation": "LAL"},
+    {"id": 1610612748, "full_name": "Miami Heat", "nickname": "Heat", "city": "Miami", "abbreviation": "MIA"},
+    {"id": 1610612749, "full_name": "Milwaukee Bucks", "nickname": "Bucks", "city": "Milwaukee", "abbreviation": "MIL"},
+    {"id": 1610612752, "full_name": "New York Knicks", "nickname": "Knicks", "city": "New York", "abbreviation": "NYK"},
+    {"id": 1610612756, "full_name": "Phoenix Suns", "nickname": "Suns", "city": "Phoenix", "abbreviation": "PHX"},
+    {"id": 1610612757, "full_name": "Portland Trail Blazers", "nickname": "Trail Blazers", "city": "Portland", "abbreviation": "POR"},
+)
 
 
 @dataclass
@@ -39,8 +57,17 @@ def maybe_fetch_nba_api(question: str) -> list[NbaApiResult]:
         return []
     try:
         return cached_fetch_nba_api_results(question, intent)
-    except RagError:
-        raise
+    except RagError as exc:
+        return [
+            NbaApiResult(
+                kind="error",
+                title="NBA API no disponible",
+                summary="La pregunta parecia requerir datos vivos, pero NBA API no esta disponible.",
+                rows=[],
+                fields=[],
+                error=str(exc),
+            )
+        ]
     except Exception as exc:  # noqa: BLE001
         return [
             NbaApiResult(
@@ -103,6 +130,8 @@ def endpoint_cache_set(key: str, value: Any) -> Any:
 
 def detect_nba_api_intent(question: str) -> str | None:
     lowered = normalize_query(question)
+    if asks_league_policy_or_competitive_balance(question):
+        return None
     live_terms = (
         "actual",
         "ahora",
@@ -192,6 +221,34 @@ def detect_nba_api_intent(question: str) -> str | None:
     return None
 
 
+def asks_league_policy_or_competitive_balance(question: str) -> bool:
+    lowered = normalize_query(question)
+    policy_terms = (
+        "medida",
+        "medidas",
+        "evitar",
+        "impedir",
+        "demasiado poder",
+        "poder baloncestistico",
+        "poder baloncestico",
+        "competitive balance",
+        "paridad",
+        "igualdad competitiva",
+        "equilibrio competitivo",
+        "equipo se hace muy bueno",
+        "equipo demasiado bueno",
+        "dinastia",
+        "dinastía",
+        "tank",
+        "tanking",
+        "salary cap",
+        "luxury tax",
+        "apron",
+        "draft",
+    )
+    return any(term in lowered for term in policy_terms)
+
+
 def fetch_nba_api_results(question: str, intent: str) -> list[NbaApiResult]:
     ensure_nba_api_installed()
     if intent == "standings":
@@ -238,14 +295,20 @@ def ensure_nba_api_installed() -> None:
 
 @lru_cache(maxsize=1)
 def active_players() -> tuple[dict[str, Any], ...]:
-    from nba_api.stats.static import players
+    try:
+        from nba_api.stats.static import players
+    except ImportError:
+        return tuple(dict(player) for player in FALLBACK_ACTIVE_PLAYERS)
 
     return tuple(dict(player) for player in players.get_active_players())
 
 
 @lru_cache(maxsize=1)
 def nba_teams() -> tuple[dict[str, Any], ...]:
-    from nba_api.stats.static import teams
+    try:
+        from nba_api.stats.static import teams
+    except ImportError:
+        return tuple(dict(team) for team in FALLBACK_TEAMS)
 
     return tuple(dict(team) for team in teams.get_teams())
 

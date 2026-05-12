@@ -23,11 +23,12 @@
         </div>
 
         <div class="preset-panel" aria-label="Perfiles de respuesta">
-          <label for="profileSelect">Velocidad</label>
+          <label for="profileSelect">Perfil</label>
           <select id="profileSelect">
             <option value="fast">Rapida</option>
             <option value="normal" selected>Normal</option>
             <option value="precise">Precisa</option>
+            <option value="expert">Tecnica</option>
           </select>
           <p id="profileHint">Equilibrio entre precision y detalle.</p>
         </div>
@@ -96,6 +97,10 @@
           <button type="button" data-prompt="Que pasa si un equipo excede el limite salarial?">Exceso cap</button>
           <button type="button" data-prompt="A que se refiere el CBA con bargain?">Bargain</button>
           <button type="button" data-prompt="El CBA que tengo esta vigente?">CBA vigente</button>
+          <button type="button" data-prompt="Explica first apron y second apron en el CBA.">Aprons</button>
+          <button type="button" data-prompt="Que es una traded player exception segun el CBA?">Trade exception</button>
+          <button type="button" data-prompt="Como funciona el right of first refusal para restricted free agents?">RFA rights</button>
+          <button type="button" data-prompt="Que permite la qualifying veteran free agent exception?">Bird rights</button>
         </div>
 
         <div class="index-panel">
@@ -148,6 +153,13 @@
             <span>Enviar</span>
           </button>
         </form>
+
+        <div id="waterCounter" class="water-counter" aria-live="polite" style="display: none;">
+          <span class="water-counter-icon">💧</span>
+          <span class="water-counter-label">Sesión:</span>
+          <span id="waterCounterValue" class="water-counter-value">0 ml</span>
+          <span class="water-counter-sub">ahorrados vs. nube</span>
+        </div>
       </section>
     </main>
     <script src="/static/app.js" defer></script>
