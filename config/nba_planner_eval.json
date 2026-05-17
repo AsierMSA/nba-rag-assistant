@@ -19,15 +19,76 @@
     "expected_team": "Boston Celtics"
   },
   {
+    "id": "celtics_roster",
+    "question": "Plantilla actual de los Celtics",
+    "expected_intent": "roster",
+    "expected_team": "Boston Celtics"
+  },
+  {
+    "id": "lakers_team_stats",
+    "question": "stats de Lakers",
+    "expected_intent": "team_stats",
+    "expected_team": "Los Angeles Lakers"
+  },
+  {
     "id": "east_playoff_picture",
     "question": "Que equipos se han clasificado a playoffs en el Este?",
     "expected_intent": "playoff_picture",
     "expected_conference": "East"
   },
   {
+    "id": "playoff_start",
+    "question": "Cuando empiezan los playoffs de esta temporada?",
+    "expected_intent": "playoff_schedule"
+  },
+  {
     "id": "current_mvp",
     "question": "Quien es el MVP actual de la NBA?",
     "expected_intent": "mvp_candidates"
+  },
+  {
+    "id": "jalen_brunson_stats",
+    "question": "estadisticas de Jalen Brunson",
+    "expected_intent": "player_stats",
+    "expected_player": "Jalen Brunson"
+  },
+  {
+    "id": "brunson_points",
+    "question": "puntos por partido de Brunson",
+    "expected_intent": "player_stats"
+  },
+  {
+    "id": "east_second_seed_2024",
+    "question": "Que equipo quedó segundo en la temporada 24 en este?",
+    "expected_intent": "standings",
+    "expected_conference": "East",
+    "expected_season": "2023-24",
+    "expected_rank": 2
+  },
+  {
+    "id": "rebound_leader",
+    "question": "Quien es el jugador con más rebotes por partido?",
+    "expected_intent": "league_leaders",
+    "expected_stat": "REB"
+  },
+  {
+    "id": "league_three_point_average",
+    "question": "Cual es el promedio de acierto en triples?",
+    "expected_intent": "league_average",
+    "expected_stat": "FG3_PCT"
+  },
+  {
+    "id": "curry_2024_stats",
+    "question": "stats de Stephen Curry en 2024",
+    "expected_intent": "player_stats",
+    "expected_player": "Stephen Curry",
+    "expected_season": "2023-24"
+  },
+  {
+    "id": "nba_champion_2019",
+    "question": "Ok y q equipo ganó la liga en el 2019?",
+    "expected_intent": "champion",
+    "expected_season": "2018-19"
   },
   {
     "id": "live_scoreboard",

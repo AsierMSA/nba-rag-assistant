@@ -8,9 +8,10 @@
     "partido", "partidos", "playoff", "playoffs", "clasificado",
     "clasificados", "clasifica", "clasifican", "stats", "estadisticas",
     "estadísticas", "promedia", "promedio", "puntos", "rebotes",
-    "asistencias", "roster", "plantilla", "base", "escolta", "alero",
+    "asistencias", "triples", "porcentaje", "acierto", "roster", "plantilla", "base", "escolta", "alero",
     "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot",
-    "mvp", "premio", "award", "lider", "líder", "leaders"
+    "mvp", "premio", "award", "lider", "líder", "leaders",
+    "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales"
   ],
   "policy_terms": [
     "medida", "medidas", "evitar", "impedir", "demasiado poder",
@@ -20,9 +21,12 @@
     "dinastía", "tank", "tanking", "salary cap", "luxury tax", "apron", "draft"
   ],
   "intents": {
-    "player_stats": ["stats", "estadisticas", "estadísticas", "promedia", "promedio", "por partido", "per game", "ppg", "puntos", "rebotes", "asistencias", "robos", "tapones", "bloqueos"],
+    "player_stats": ["stats", "estadisticas", "estadísticas", "promedia", "promedio", "por partido", "per game", "ppg", "puntos", "rebotes", "asistencias", "robos", "tapones", "bloqueos", "triples", "porcentaje", "acierto"],
+    "league_leaders": ["quien", "quién", "jugador", "jugadores", "lider", "líder", "lidera", "leaders", "mas", "más", "mayor", "top"],
+    "league_average": ["promedio", "media", "average", "porcentaje", "acierto"],
+    "champion": ["campeon", "campeón", "campeones", "champion", "ganador", "gano la liga", "ganó la liga", "gano el campeonato", "ganó el campeonato", "quien gano", "quién ganó", "que equipo gano", "qué equipo ganó"],
     "team_record": ["ganado", "ganados", "ganan", "victoria", "victorias", "wins", "record", "balance"],
-    "standings": ["clasificacion", "clasificación", "standings", "tabla", "posicion", "posición"],
+    "standings": ["clasificacion", "clasificación", "standings", "tabla", "posicion", "posición", "quedo", "quedó", "quedaron", "puesto"],
     "schedule": ["cuando juega", "cuándo juega", "cuando juegan", "cuándo juegan", "proximo partido", "próximo partido", "siguiente partido", "calendario"],
     "scoreboard": ["marcador", "resultado", "score", "hoy", "ayer", "manana", "mañana"],
     "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado"],
@@ -69,6 +73,9 @@
     "AST": ["asistencias", "ast", "assists"],
     "STL": ["robos", "stl", "steals"],
     "BLK": ["tapones", "bloqueos", "blk", "blocks"],
+    "FG3_PCT": ["acierto en triples", "porcentaje de triples", "triple", "triples", "3p", "3pt", "fg3_pct"],
+    "FG_PCT": ["acierto en tiros", "porcentaje de tiro", "field goal", "fg_pct"],
+    "FT_PCT": ["tiros libres", "porcentaje de libres", "free throw", "ft_pct"],
     "EFF": ["eff", "eficiencia", "rendimiento", "mvp"]
   }
 }

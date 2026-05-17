@@ -517,9 +517,14 @@ def cached_retrieval_embedding(text: str, model: str) -> tuple[float, ...]:
 
 
 def embed_retrieval_query(text: str, model: str) -> list[float]:
+    text = normalize_embedding_cache_text(text)
     if QUERY_EMBED_CACHE_SIZE <= 0:
         return embed_text(text, model=model, task_type="RETRIEVAL_QUERY")
     return list(cached_retrieval_embedding(text, model))
+
+
+def normalize_embedding_cache_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def build_local_embedding_inputs(

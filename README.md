@@ -46,6 +46,25 @@ nba-rag-assistant/
 
 ## Uso
 
+Preparar el entorno Python del proyecto:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+Si el entorno ya existe, basta con activarlo antes de lanzar cualquier script:
+
+```bash
+source .venv/bin/activate
+```
+
+Todos los comandos de esta guia asumen que estas dentro del entorno virtual. En
+Ubuntu/Debian recientes, instalar con el `python3` del sistema puede fallar por
+PEP 668; usa el `.venv` del proyecto para evitarlo.
+
 Configurar Gemini una vez:
 
 ```bash
@@ -446,7 +465,12 @@ Evaluacion del planner semantico NBA:
 
 ```bash
 python3 scripts/evaluate_nba_planner.py
+python3 scripts/evaluate_nba_planner.py --include-api --json-out reports/nba_planner_report.json
 ```
+
+El informe muestra exactitud agregada, latencias del planner, matriz
+`expected -> actual`, cobertura de intents registrados y casos fallidos. Con
+`--include-api` tambien mide latencias y errores reales de NBA Stats.
 
 Chequeo de tipos con la configuracion movida a `config/`:
 

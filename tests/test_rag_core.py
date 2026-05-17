@@ -101,6 +101,27 @@ class RagCoreTests(unittest.TestCase):
         if rag_core.QUERY_EMBED_CACHE_SIZE > 0:
             self.assertEqual(calls["count"], 1)
 
+    def test_cached_retrieval_embedding_normalizes_whitespace(self) -> None:
+        old_embed_text = rag_core.embed_text
+        calls = {"count": 0}
+
+        def fake_embed(text, model=DEFAULT_EMBED_MODEL, task_type=None):
+            calls["count"] += 1
+            return [0.25, 0.75]
+
+        rag_core.cached_retrieval_embedding.cache_clear()
+        rag_core.embed_text = fake_embed
+        try:
+            first = rag_core.embed_retrieval_query("salary   cap", "cache-test")
+            second = rag_core.embed_retrieval_query(" salary\ncap ", "cache-test")
+        finally:
+            rag_core.embed_text = old_embed_text
+            rag_core.cached_retrieval_embedding.cache_clear()
+
+        self.assertEqual(first, second)
+        if rag_core.QUERY_EMBED_CACHE_SIZE > 0:
+            self.assertEqual(calls["count"], 1)
+
     def test_generation_options_accept_per_request_overrides(self) -> None:
         options = rag_core.generation_options({"num_ctx": 1536, "num_predict": 220})
 

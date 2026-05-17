@@ -24,6 +24,8 @@ class NbaQueryPlan:
     conference: str | None = None
     playoff_round: str | None = None
     stat: str | None = None
+    season: str | None = None
+    rank: int | None = None
     target_date: date | None = None
     reason: str = ""
 
@@ -35,6 +37,8 @@ class NbaQueryPlan:
             self.conference or "",
             self.playoff_round or "",
             self.stat or "",
+            self.season or "",
+            str(self.rank or ""),
             self.target_date.isoformat() if self.target_date else "",
             normalize_query(question),
         ]
@@ -92,6 +96,74 @@ def find_stat(text: str) -> str | None:
     for stat, aliases in load_nba_semantics().get("stat_aliases", {}).items():
         if any(normalize_query(alias) in lowered for alias in aliases):
             return str(stat)
+    return None
+
+
+def find_rank(text: str) -> int | None:
+    lowered = normalize_query(text)
+    ordinal_words = {
+        "primero": 1,
+        "primer": 1,
+        "segundo": 2,
+        "tercero": 3,
+        "tercer": 3,
+        "cuarto": 4,
+        "quinto": 5,
+        "sexto": 6,
+        "septimo": 7,
+        "octavo": 8,
+        "noveno": 9,
+        "decimo": 10,
+    }
+    for word, rank in ordinal_words.items():
+        if re.search(rf"\b{word}\b", lowered):
+            return rank
+    match = re.search(r"\b(?:puesto|posicion|rank|ranking|top)\s*(\d{1,2})\b", lowered)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"\b(\d{1,2})(?:o|º|ª|st|nd|rd|th)\b", lowered)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def find_season(text: str) -> str | None:
+    lowered = normalize_query(text)
+    explicit_full = re.search(r"\b(20\d{2})\s*[-/]\s*(20\d{2})\b", lowered)
+    if explicit_full:
+        start_year = int(explicit_full.group(1))
+        end_year = int(explicit_full.group(2))
+        return f"{start_year}-{str(end_year)[-2:]}"
+
+    explicit = re.search(r"\b(20\d{2})\s*[-/]\s*(\d{2})\b", lowered)
+    if explicit:
+        start_year = int(explicit.group(1))
+        end_suffix = int(explicit.group(2))
+        return f"{start_year}-{end_suffix:02d}"
+
+    season_match = re.search(r"\b(?:temporada|season)\s*(?:20)?(\d{2})\b", lowered)
+    if season_match:
+        end_year = 2000 + int(season_match.group(1))
+        start_year = end_year - 1
+        return f"{start_year}-{str(end_year)[-2:]}"
+
+    year_match = re.search(r"\b(?:en|del|de)\s+(?:el\s+)?(20\d{2})\b", lowered)
+    if year_match:
+        end_year = int(year_match.group(1))
+        start_year = end_year - 1
+        return f"{start_year}-{str(end_year)[-2:]}"
+
+    short_year_match = re.search(r"\b(?:en|del|de)\s+(?:el\s+)?(\d{2})\b", lowered)
+    if short_year_match:
+        end_year = 2000 + int(short_year_match.group(1))
+        start_year = end_year - 1
+        return f"{start_year}-{str(end_year)[-2:]}"
+
+    standalone_year = re.search(r"\b(20\d{2})\b", lowered)
+    if standalone_year:
+        end_year = int(standalone_year.group(1))
+        start_year = end_year - 1
+        return f"{start_year}-{str(end_year)[-2:]}"
     return None
 
 
@@ -173,13 +245,40 @@ def plan_nba_query(
     conference = find_conference(question)
     playoff_round = find_playoff_round(question)
     stat = find_stat(question)
+    season = find_season(question)
+    rank = find_rank(question)
 
+    if has_any(question, intent_terms("champion")):
+        return NbaQueryPlan(
+            intent="champion",
+            confidence=0.86,
+            season=season,
+            reason="champion_terms",
+        )
     if has_any(question, intent_terms("mvp")):
         return NbaQueryPlan(
             intent="mvp_candidates",
             confidence=0.82,
             stat=stat or "EFF",
+            season=season,
             reason="mvp_terms",
+        )
+    if not player and stat and has_any(question, intent_terms("league_leaders")):
+        return NbaQueryPlan(
+            intent="league_leaders",
+            confidence=0.86,
+            stat=stat,
+            season=season,
+            rank=rank,
+            reason="league_leader_terms",
+        )
+    if not player and not team and stat and has_any(question, intent_terms("league_average")):
+        return NbaQueryPlan(
+            intent="league_average",
+            confidence=0.78,
+            stat=stat,
+            season=season,
+            reason="league_average_terms",
         )
     if player and has_any(question, intent_terms("player_stats")):
         return NbaQueryPlan(
@@ -188,6 +287,7 @@ def plan_nba_query(
             player_id=player_id,
             player_name=player_name,
             stat=stat,
+            season=season,
             reason="player_stats_terms",
         )
     if "playoff" in lowered and has_any(question, intent_terms("playoff_start")):
@@ -217,6 +317,8 @@ def plan_nba_query(
             team_id=team_id,
             team_name=team_name,
             conference=conference,
+            season=season,
+            rank=rank,
             reason="standings_terms",
         )
     if team and has_any(question, intent_terms("team_record")):
@@ -225,6 +327,7 @@ def plan_nba_query(
             confidence=0.84,
             team_id=team_id,
             team_name=team_name,
+            season=season,
             reason="team_record_terms",
         )
     if team and has_any(question, intent_terms("schedule")):
@@ -268,6 +371,7 @@ def plan_nba_query(
             player_id=player_id,
             player_name=player_name,
             stat=stat,
+            season=season,
             reason="recognized_player_fallback",
         )
     if team:

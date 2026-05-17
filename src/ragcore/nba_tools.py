@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import math
-import re
+import sys
 import time
-import unicodedata
-from dataclasses import dataclass, replace
+from collections import OrderedDict
+from dataclasses import replace
 from datetime import date, datetime, timedelta
-from functools import lru_cache
-from typing import Any
+from typing import Any, Callable
 
 from .config import NBA_API_CACHE_TTL_SECONDS
 from .models import RagError
+from .nba_answering import deterministic_api_answer
+from .nba_entities import find_player, find_team, lookup_player_by_name
+from .nba_formatting import nba_api_results_to_dict, nba_api_results_to_prompt
+from .nba_intents import NBA_INTENT_SPECS
+from .nba_models import MAX_ROWS_FOR_PROMPT, NbaApiResult
 from .nba_semantics import (
     NbaQueryPlan,
     normalize_playoff_round_label as semantic_playoff_round_label,
@@ -23,39 +27,11 @@ from .nba_semantics import (
 )
 
 NBA_API_TIMEOUT_SECONDS = 12
-MAX_ROWS_FOR_PROMPT = 8
-_NBA_API_CACHE: dict[str, tuple[float, list["NbaApiResult"]]] = {}
-_ENDPOINT_CACHE: dict[str, tuple[float, Any]] = {}
-FALLBACK_ACTIVE_PLAYERS = (
-    {"id": 1630559, "full_name": "Austin Reaves"},
-    {"id": 1629029, "full_name": "Luka Doncic"},
-    {"id": 2544, "full_name": "LeBron James"},
-)
-FALLBACK_TEAMS = (
-    {"id": 1610612737, "full_name": "Atlanta Hawks", "nickname": "Hawks", "city": "Atlanta", "abbreviation": "ATL"},
-    {"id": 1610612738, "full_name": "Boston Celtics", "nickname": "Celtics", "city": "Boston", "abbreviation": "BOS"},
-    {"id": 1610612742, "full_name": "Dallas Mavericks", "nickname": "Mavericks", "city": "Dallas", "abbreviation": "DAL"},
-    {"id": 1610612744, "full_name": "Golden State Warriors", "nickname": "Warriors", "city": "Golden State", "abbreviation": "GSW"},
-    {"id": 1610612746, "full_name": "LA Clippers", "nickname": "Clippers", "city": "LA", "abbreviation": "LAC"},
-    {"id": 1610612747, "full_name": "Los Angeles Lakers", "nickname": "Lakers", "city": "Los Angeles", "abbreviation": "LAL"},
-    {"id": 1610612748, "full_name": "Miami Heat", "nickname": "Heat", "city": "Miami", "abbreviation": "MIA"},
-    {"id": 1610612749, "full_name": "Milwaukee Bucks", "nickname": "Bucks", "city": "Milwaukee", "abbreviation": "MIL"},
-    {"id": 1610612752, "full_name": "New York Knicks", "nickname": "Knicks", "city": "New York", "abbreviation": "NYK"},
-    {"id": 1610612756, "full_name": "Phoenix Suns", "nickname": "Suns", "city": "Phoenix", "abbreviation": "PHX"},
-    {"id": 1610612757, "full_name": "Portland Trail Blazers", "nickname": "Trail Blazers", "city": "Portland", "abbreviation": "POR"},
-)
-
-
-@dataclass
-class NbaApiResult:
-    kind: str
-    title: str
-    summary: str
-    rows: list[dict[str, Any]]
-    fields: list[str]
-    source: str = "NBA Stats API"
-    error: str | None = None
-    cache_hit: bool = False
+NBA_API_RESULT_CACHE_MAX_ITEMS = 128
+NBA_ENDPOINT_CACHE_MAX_ITEMS = 64
+_NBA_API_CACHE: OrderedDict[str, tuple[float, list["NbaApiResult"]]] = OrderedDict()
+_ENDPOINT_CACHE: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+NbaFetchHandler = Callable[[str, NbaQueryPlan], list[NbaApiResult]]
 
 
 def maybe_fetch_nba_api(question: str) -> list[NbaApiResult]:
@@ -66,11 +42,12 @@ def maybe_fetch_nba_api(question: str) -> list[NbaApiResult]:
     try:
         return cached_fetch_nba_api_results(question, plan)
     except RagError as exc:
+        title = "NBA API no disponible" if "Falta la dependencia" in str(exc) else "Consulta NBA no resuelta"
         return [
             NbaApiResult(
                 kind="error",
-                title="NBA API no disponible",
-                summary="La pregunta parecia requerir datos vivos, pero NBA API no esta disponible.",
+                title=title,
+                summary="La pregunta parecia requerir datos vivos, pero no se pudo resolver con seguridad.",
                 rows=[],
                 fields=[],
                 error=str(exc),
@@ -96,10 +73,13 @@ def cached_fetch_nba_api_results(question: str, plan: NbaQueryPlan) -> list[NbaA
     now = time.monotonic()
     cached = _NBA_API_CACHE.get(key)
     if cached and now - cached[0] <= NBA_API_CACHE_TTL_SECONDS:
+        _NBA_API_CACHE.move_to_end(key)
         return clone_results(cached[1], cache_hit=True)
-    results = fetch_nba_api_results(question, plan)
-    _NBA_API_CACHE[key] = (now, clone_results(results, cache_hit=False))
-    return results
+    if cached:
+        _NBA_API_CACHE.pop(key, None)
+    results = clone_results(fetch_nba_api_results(question, plan), cache_hit=False)
+    cache_set(_NBA_API_CACHE, key, clone_results(results), NBA_API_RESULT_CACHE_MAX_ITEMS)
+    return clone_results(results, cache_hit=False)
 
 
 def clone_results(results: list[NbaApiResult], cache_hit: bool | None = None) -> list[NbaApiResult]:
@@ -127,13 +107,21 @@ def endpoint_cache_get(key: str) -> Any | None:
     if time.monotonic() - cached_at > NBA_API_CACHE_TTL_SECONDS:
         _ENDPOINT_CACHE.pop(key, None)
         return None
+    _ENDPOINT_CACHE.move_to_end(key)
     return value
 
 
 def endpoint_cache_set(key: str, value: Any) -> Any:
     if NBA_API_CACHE_TTL_SECONDS > 0:
-        _ENDPOINT_CACHE[key] = (time.monotonic(), value)
+        cache_set(_ENDPOINT_CACHE, key, value, NBA_ENDPOINT_CACHE_MAX_ITEMS)
     return value
+
+
+def cache_set(cache: OrderedDict[str, tuple[float, Any]], key: str, value: Any, max_items: int) -> None:
+    cache[key] = (time.monotonic(), value)
+    cache.move_to_end(key)
+    while len(cache) > max_items:
+        cache.popitem(last=False)
 
 
 def detect_nba_api_intent(question: str) -> str | None:
@@ -175,49 +163,10 @@ def asks_league_policy_or_competitive_balance(question: str) -> bool:
 
 def fetch_nba_api_results(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
     ensure_nba_api_installed()
-    intent = plan.intent
-    if intent == "standings":
-        return [fetch_standings(question)]
-    if intent == "mvp_candidates":
-        return [fetch_mvp_candidates(plan.stat or "EFF")]
-    if intent == "playoff_picture":
-        return [fetch_playoff_picture(question)]
-    if intent == "playoff_team_path":
-        team = find_team(question)
-        if not team:
-            raise RagError("Para consultar una ronda de playoffs necesito reconocer un equipo.")
-        return [fetch_team_playoff_path(team)]
-    if intent == "playoff_schedule":
-        return [fetch_schedule(question, playoffs_only=True)]
-    if intent == "schedule":
-        team = find_team(question)
-        return [fetch_schedule(question, team=team)]
-    if intent == "scoreboard":
-        team = find_team(question)
-        return [fetch_scoreboard(question, team, target_date=plan.target_date)]
-    if intent == "roster":
-        team = find_team(question)
-        if not team:
-            raise RagError("Para consultar roster necesito que la pregunta mencione un equipo.")
-        return [fetch_roster(team)]
-    if intent == "player_stats":
-        player = find_player(question)
-        if not player:
-            raise RagError("Para consultar estadísticas de jugador necesito reconocer un nombre NBA.")
-        return [fetch_player_stats(player)]
-    if intent == "team_games":
-        team = find_team(question)
-        if not team:
-            raise RagError("Para consultar partidos recientes necesito reconocer una franquicia NBA.")
-        return [fetch_team_game_log(team)]
-    if intent == "team_stats":
-        team = find_team(question)
-        if not team:
-            raise RagError("Para consultar estadísticas de equipo necesito reconocer una franquicia NBA.")
-        if wants_recent_games(question):
-            return [fetch_team_game_log(team)]
-        return [fetch_team_stats(team)]
-    return []
+    handler = NBA_FETCH_HANDLERS.get(plan.intent)
+    if not handler:
+        return []
+    return handler(question, plan)
 
 
 def ensure_nba_api_installed() -> None:
@@ -225,29 +174,24 @@ def ensure_nba_api_installed() -> None:
         import nba_api  # noqa: F401
     except ImportError as exc:
         raise RagError(
-            "Falta la dependencia nba_api. Instala dependencias con: "
-            "python3 -m pip install -r requirements.txt"
+            "Falta la dependencia nba_api en el Python actual "
+            f"({sys.executable}). Activa el entorno del proyecto y reinstala "
+            "dependencias con: source .venv/bin/activate && "
+            "python -m pip install -r requirements.txt"
         ) from exc
 
 
-@lru_cache(maxsize=1)
-def active_players() -> tuple[dict[str, Any], ...]:
-    try:
-        from nba_api.stats.static import players
-    except ImportError:
-        return tuple(dict(player) for player in FALLBACK_ACTIVE_PLAYERS)
-
-    return tuple(dict(player) for player in players.get_active_players())
-
-
-@lru_cache(maxsize=1)
-def nba_teams() -> tuple[dict[str, Any], ...]:
-    try:
-        from nba_api.stats.static import teams
-    except ImportError:
-        return tuple(dict(team) for team in FALLBACK_TEAMS)
-
-    return tuple(dict(team) for team in teams.get_teams())
+def player_for_stats(question: str, plan: NbaQueryPlan) -> dict[str, Any] | None:
+    if plan.player_id is not None:
+        return {"id": plan.player_id, "full_name": plan.player_name or "Jugador NBA"}
+    if plan.player_name:
+        player = lookup_player_by_name(plan.player_name)
+        if player and player.get("id") is not None:
+            return player
+    player = find_player(question)
+    if player and player.get("id") is not None:
+        return player
+    return None
 
 
 def current_nba_season(today: date | None = None) -> str:
@@ -260,121 +204,6 @@ def normalize_query(text: str) -> str:
     return semantic_normalize_query(text)
 
 
-def strip_accents(text: str) -> str:
-    return "".join(
-        char
-        for char in unicodedata.normalize("NFKD", text)
-        if not unicodedata.combining(char)
-    )
-
-
-def asks_player_or_per_game_stats(question: str) -> bool:
-    lowered = normalize_query(question)
-    stat_terms = (
-        "stats",
-        "estadisticas",
-        "promedia",
-        "promedio",
-        "por partido",
-        "per game",
-        "ppg",
-        "puntos",
-        "rebotes",
-        "asistencias",
-        "robos",
-        "tapones",
-    )
-    return any(term in lowered for term in stat_terms)
-
-
-def asks_team_record(question: str) -> bool:
-    lowered = normalize_query(question)
-    return any(term in lowered for term in ("ganado", "ganados", "ganan", "victoria", "victorias", "wins", "record", "balance"))
-
-
-def asks_playoff_picture(question: str) -> bool:
-    lowered = normalize_query(question)
-    return "playoff" in lowered and any(
-        term in lowered
-        for term in ("clasificado", "clasificados", "clasifica", "clasifican", "quien", "quienes", "equipos")
-    )
-
-
-def asks_playoff_start(question: str) -> bool:
-    lowered = normalize_query(question)
-    return "playoff" in lowered and any(term in lowered for term in ("cuando", "empieza", "empiezan", "inicio", "inician"))
-
-
-def asks_playoff_round_status(question: str) -> bool:
-    lowered = normalize_query(question)
-    round_terms = (
-        "primera ronda",
-        "first round",
-        "semifinal",
-        "semifinales",
-        "semis",
-        "conference semifinals",
-        "finales de conferencia",
-        "final de conferencia",
-        "conference finals",
-        "nba finals",
-        "finales nba",
-        "final de la nba",
-        "ronda",
-        "serie",
-    )
-    progression_terms = (
-        "clasificado",
-        "clasificados",
-        "clasifica",
-        "clasifican",
-        "pasado",
-        "pasan",
-        "avanzo",
-        "avanzó",
-        "avanzan",
-        "llego",
-        "llegó",
-        "llegan",
-        "eliminado",
-        "eliminados",
-    )
-    return any(term in lowered for term in round_terms) and (
-        "playoff" in lowered or any(term in lowered for term in progression_terms)
-    )
-
-
-def asks_position_roster(question: str) -> bool:
-    lowered = normalize_query(question)
-    position_terms = (
-        "base",
-        "escolta",
-        "alero",
-        "ala pivot",
-        "ala-pivot",
-        "ala pivote",
-        "ala-pivote",
-        "pivot",
-        "pivote",
-        "center",
-        "guard",
-        "forward",
-    )
-    return any(term in lowered for term in position_terms)
-
-
-def asks_schedule(question: str) -> bool:
-    lowered = normalize_query(question)
-    return any(term in lowered for term in ("cuando juega", "cuando juegan", "proximo partido", "siguiente partido", "calendario"))
-
-
-def asks_scoreboard(question: str) -> bool:
-    lowered = normalize_query(question)
-    if "por partido" in lowered or "per game" in lowered:
-        return False
-    return any(term in lowered for term in ("marcador", "resultado", "score", "hoy", "ayer", "manana"))
-
-
 def wants_recent_games(question: str) -> bool:
     lowered = normalize_query(question)
     return any(term in lowered for term in ("ultimos", "últimos", "reciente", "partidos", "resultados"))
@@ -384,52 +213,36 @@ def question_date(question: str) -> date:
     return semantic_question_date(question)
 
 
-def find_player(question: str) -> dict[str, Any] | None:
-    lowered = normalize_query(question)
-    for player in active_players():
-        full_name = player.get("full_name", "")
-        if full_name and normalize_query(full_name) in lowered:
-            return player
-    # Fallback menos estricto para consultas tipo "stats de LeBron".
-    words = set(re.findall(r"[a-zA-ZÀ-ÿ'.-]+", lowered))
-    candidates = []
-    for player in active_players():
-        full_name = normalize_query(str(player.get("full_name", "")))
-        parts = [part for part in re.findall(r"[a-zA-ZÀ-ÿ'.-]+", full_name) if len(part) > 2]
-        if parts and any(part in words for part in parts):
-            candidates.append((len(set(parts) & words), player))
-    if candidates:
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return candidates[0][1]
-    return None
+def normalize_playoff_round_label(label: str) -> str:
+    return semantic_playoff_round_label(label)
 
 
-def find_team(question: str) -> dict[str, Any] | None:
-    lowered = normalize_query(question)
-    raw_question = question
-    unsafe_abbreviations = {"POR"}
-    for team in nba_teams():
-        aliases = {
-            str(team.get("full_name", "")).lower(),
-            str(team.get("nickname", "")).lower(),
-            str(team.get("city", "")).lower(),
-        }
-        if any(alias and re.search(rf"\b{re.escape(alias)}\b", lowered) for alias in aliases):
-            return team
-        abbreviation = str(team.get("abbreviation", "")).upper()
-        if abbreviation and abbreviation not in unsafe_abbreviations:
-            if re.search(rf"\b{re.escape(abbreviation)}\b", raw_question, flags=re.IGNORECASE):
-                return team
-    return None
+def playoff_round_rank(label: str) -> int:
+    return semantic_playoff_round_rank(label)
 
 
-def fetch_standings(question: str) -> NbaApiResult:
-    season = current_nba_season()
+def fetch_standings(
+    question: str,
+    season: str | None = None,
+    conference: str | None = None,
+    rank: int | None = None,
+) -> NbaApiResult:
+    season = season or current_nba_season()
     records = cached_standings_records(season)
     team = find_team(question)
     if team:
         rows = [row for row in records if str(row.get("TeamID")) == str(team["id"])]
         title = f"Clasificación NBA {season}: {team['full_name']}"
+    elif conference:
+        rows = [
+            row for row in records if str(row.get("Conference")) == conference
+        ]
+        rows = sorted(rows, key=lambda row: int_or_zero(row.get("PlayoffRank")))
+        if rank:
+            rows = [row for row in rows if int_or_zero(row.get("PlayoffRank")) == rank]
+        else:
+            rows = rows[:5]
+        title = f"Clasificación NBA {season}: Conferencia {conference}"
     else:
         rows = []
         for conference in ("East", "West"):
@@ -535,18 +348,8 @@ def fetch_scoreboard(
     team: dict[str, Any] | None = None,
     target_date: date | None = None,
 ) -> NbaApiResult:
-    from nba_api.stats.endpoints import scoreboardv2
-
     target_date = target_date or question_date(question)
-    endpoint = scoreboardv2.ScoreboardV2(
-        game_date=target_date.strftime("%m/%d/%Y"),
-        league_id="00",
-        day_offset=0,
-        timeout=NBA_API_TIMEOUT_SECONDS,
-    )
-    frames = endpoint.get_data_frames()
-    games = dataframe_records(frames[0]) if frames else []
-    lines = dataframe_records(frames[1]) if len(frames) > 1 else []
+    games, lines = cached_scoreboard_records(target_date)
     line_by_game: dict[str, list[dict[str, Any]]] = {}
     for line in lines:
         line_by_game.setdefault(str(line.get("GAME_ID")), []).append(line)
@@ -579,17 +382,17 @@ def fetch_scoreboard(
     )
 
 
-def fetch_player_stats(player: dict[str, Any]) -> NbaApiResult:
+def fetch_player_stats(player: dict[str, Any], season: str | None = None) -> NbaApiResult:
     rows = cached_player_career_records(int(player["id"]))
-    season = current_nba_season()
-    selected = [row for row in rows if row.get("SEASON_ID") == season]
-    if not selected and rows:
+    selected_season = season or current_nba_season()
+    selected = [row for row in rows if row.get("SEASON_ID") == selected_season]
+    if not selected and rows and season is None:
         selected = [rows[-1]]
     fields = ["SEASON_ID", "TEAM_ABBREVIATION", "GP", "MIN", "PTS", "REB", "AST", "STL", "BLK", "FG_PCT", "FG3_PCT", "FT_PCT"]
     return NbaApiResult(
         kind="player_stats",
         title=f"Estadísticas de {player['full_name']}",
-        summary="Fila de temporada regular más reciente disponible en NBA Stats.",
+        summary=f"Fila de temporada regular {selected_season} en NBA Stats.",
         rows=project_rows(selected, fields),
         fields=fields,
     )
@@ -612,8 +415,8 @@ def fetch_team_stats(team: dict[str, Any]) -> NbaApiResult:
     )
 
 
-def fetch_mvp_candidates(stat: str = "EFF") -> NbaApiResult:
-    season = current_nba_season()
+def fetch_mvp_candidates(stat: str = "EFF", season: str | None = None) -> NbaApiResult:
+    season = season or current_nba_season()
     rows = cached_league_leaders_records(season, stat or "EFF")[:8]
     fields = ["RANK", "PLAYER", "TEAM", "GP", "MIN", "PTS", "REB", "AST", "EFF"]
     return NbaApiResult(
@@ -626,6 +429,101 @@ def fetch_mvp_candidates(stat: str = "EFF") -> NbaApiResult:
         rows=project_rows(rows, fields),
         fields=fields,
     )
+
+
+def fetch_league_leaders(
+    stat: str = "PTS",
+    season: str | None = None,
+    rank: int | None = None,
+) -> NbaApiResult:
+    season = season or current_nba_season()
+    rows = cached_league_leaders_records(season, stat or "PTS")
+    if rank:
+        rows = [row for row in rows if int_or_zero(row.get("RANK")) == rank]
+    else:
+        rows = rows[:8]
+    fields = ["RANK", "PLAYER", "TEAM", "GP", "MIN", "PTS", "REB", "AST", "STL", "BLK", "FG_PCT", "FG3_PCT", "FT_PCT"]
+    return NbaApiResult(
+        kind="league_leaders",
+        title=f"Líderes NBA {season} - {stat_label(stat)}",
+        summary=f"Ranking de jugadores por {stat_label(stat)} en temporada regular.",
+        rows=project_rows(rows, fields),
+        fields=fields,
+    )
+
+
+def fetch_league_average(stat: str = "PTS", season: str | None = None) -> NbaApiResult:
+    season = season or current_nba_season()
+    records = cached_team_stats_records(season)
+    row = league_average_row(records, stat, season)
+    fields = ["SEASON", "STAT", "VALUE", "TEAMS", "METHOD"]
+    return NbaApiResult(
+        kind="league_average",
+        title=f"Promedio NBA {season} - {stat_label(stat)}",
+        summary="Agregado de equipos de temporada regular según NBA Stats.",
+        rows=[row] if row else [],
+        fields=fields,
+    )
+
+
+def fetch_nba_champion(season: str | None = None) -> NbaApiResult:
+    season = season or current_nba_season()
+    finals_rows = nba_finals_rows(season)
+    wins: dict[str, int] = {}
+    teams: set[str] = set()
+    for row in finals_rows:
+        away = f"{row.get('awayTeam_teamCity', '')} {row.get('awayTeam_teamName', '')}".strip()
+        home = f"{row.get('homeTeam_teamCity', '')} {row.get('homeTeam_teamName', '')}".strip()
+        away_pts = int_or_zero(row.get("awayTeam_score"))
+        home_pts = int_or_zero(row.get("homeTeam_score"))
+        if not away or not home or not away_pts or not home_pts:
+            continue
+        teams.update({away, home})
+        winner = away if away_pts > home_pts else home
+        wins[winner] = wins.get(winner, 0) + 1
+
+    fields = ["SEASON", "CHAMPION", "RUNNER_UP", "SERIES", "GAMES"]
+    if not wins:
+        return NbaApiResult(
+            kind="champion",
+            title=f"Campeón NBA {season}",
+            summary="No se encontraron finales NBA completadas para la temporada consultada.",
+            rows=[],
+            fields=fields,
+        )
+
+    champion, champion_wins = sorted(wins.items(), key=lambda item: item[1], reverse=True)[0]
+    runner_up = next((team for team in teams if team != champion), "")
+    runner_wins = wins.get(runner_up, 0)
+    return NbaApiResult(
+        kind="champion",
+        title=f"Campeón NBA {season}",
+        summary="Ganador de las NBA Finals calculado desde el calendario/resultados de NBA Stats.",
+        rows=[
+            {
+                "SEASON": season,
+                "CHAMPION": champion,
+                "RUNNER_UP": runner_up,
+                "SERIES": f"{champion_wins}-{runner_wins}",
+                "GAMES": len(finals_rows),
+            }
+        ],
+        fields=fields,
+    )
+
+
+def nba_finals_rows(season: str) -> list[dict[str, Any]]:
+    rows = cached_schedule_records(season)
+    finals = []
+    for row in rows:
+        label_text = " ".join(
+            str(row.get(field, ""))
+            for field in ("gameLabel", "gameSubLabel", "seriesText")
+        )
+        if normalize_playoff_round_label(label_text) == "NBA Finals":
+            finals.append(row)
+    finals.sort(key=lambda row: str(row.get("gameDate") or row.get("gameDateUTC")))
+    return finals
 
 
 def fetch_team_game_log(team: dict[str, Any]) -> NbaApiResult:
@@ -686,6 +584,100 @@ def fetch_roster(team: dict[str, Any]) -> NbaApiResult:
         rows=project_rows(rows, fields)[:15],
         fields=fields,
     )
+
+
+def required_team(question: str, message: str) -> dict[str, Any]:
+    team = find_team(question)
+    if not team:
+        raise RagError(message)
+    return team
+
+
+def handle_standings(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_standings(question, season=plan.season, conference=plan.conference, rank=plan.rank)]
+
+
+def handle_mvp_candidates(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_mvp_candidates(plan.stat or "EFF", season=plan.season)]
+
+
+def handle_league_leaders(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_league_leaders(plan.stat or "PTS", season=plan.season, rank=plan.rank)]
+
+
+def handle_league_average(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_league_average(plan.stat or "PTS", season=plan.season)]
+
+
+def handle_champion(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_nba_champion(plan.season)]
+
+
+def handle_playoff_picture(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_playoff_picture(question)]
+
+
+def handle_playoff_team_path(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    team = required_team(question, "Para consultar una ronda de playoffs necesito reconocer un equipo.")
+    return [fetch_team_playoff_path(team)]
+
+
+def handle_playoff_schedule(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_schedule(question, playoffs_only=True)]
+
+
+def handle_schedule(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_schedule(question, team=find_team(question))]
+
+
+def handle_scoreboard(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    return [fetch_scoreboard(question, find_team(question), target_date=plan.target_date)]
+
+
+def handle_roster(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    team = required_team(question, "Para consultar roster necesito que la pregunta mencione un equipo.")
+    return [fetch_roster(team)]
+
+
+def handle_player_stats(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    player = player_for_stats(question, plan)
+    if not player:
+        raise RagError("Para consultar estadísticas de jugador necesito resolver un jugador NBA con ID.")
+    return [fetch_player_stats(player, season=plan.season)]
+
+
+def handle_team_games(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    team = required_team(question, "Para consultar partidos recientes necesito reconocer una franquicia NBA.")
+    return [fetch_team_game_log(team)]
+
+
+def handle_team_stats(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
+    team = required_team(question, "Para consultar estadísticas de equipo necesito reconocer una franquicia NBA.")
+    if wants_recent_games(question):
+        return [fetch_team_game_log(team)]
+    return [fetch_team_stats(team)]
+
+
+NBA_FETCH_HANDLERS: dict[str, NbaFetchHandler] = {
+    "standings": handle_standings,
+    "mvp_candidates": handle_mvp_candidates,
+    "league_leaders": handle_league_leaders,
+    "league_average": handle_league_average,
+    "champion": handle_champion,
+    "playoff_picture": handle_playoff_picture,
+    "playoff_team_path": handle_playoff_team_path,
+    "playoff_schedule": handle_playoff_schedule,
+    "schedule": handle_schedule,
+    "scoreboard": handle_scoreboard,
+    "roster": handle_roster,
+    "player_stats": handle_player_stats,
+    "team_games": handle_team_games,
+    "team_stats": handle_team_stats,
+}
+
+UNREGISTERED_FETCH_HANDLERS = set(NBA_FETCH_HANDLERS) - set(NBA_INTENT_SPECS)
+if UNREGISTERED_FETCH_HANDLERS:
+    raise RuntimeError(f"Handlers NBA sin spec declarativa: {sorted(UNREGISTERED_FETCH_HANDLERS)}")
 
 
 def cached_standings_records(season: str) -> list[dict[str, Any]]:
@@ -779,7 +771,7 @@ def cached_team_stats_records(season: str) -> list[dict[str, Any]]:
 
 
 def cached_league_leaders_records(season: str, stat: str = "EFF") -> list[dict[str, Any]]:
-    stat = stat if stat in {"PTS", "REB", "AST", "STL", "BLK", "EFF"} else "EFF"
+    stat = stat if stat in {"PTS", "REB", "AST", "STL", "BLK", "EFF", "FG_PCT", "FG3_PCT", "FT_PCT"} else "EFF"
     key = f"league_leaders:{season}:per_game:{stat}"
     cached = endpoint_cache_get(key)
     if cached is not None:
@@ -795,6 +787,33 @@ def cached_league_leaders_records(season: str, stat: str = "EFF") -> list[dict[s
     records = dataframe_records(endpoint.get_data_frames()[0])
     endpoint_cache_set(key, [dict(row) for row in records])
     return records
+
+
+def league_average_row(records: list[dict[str, Any]], stat: str, season: str) -> dict[str, Any] | None:
+    if not records:
+        return None
+    percentage_components = {
+        "FG_PCT": ("FGM", "FGA"),
+        "FG3_PCT": ("FG3M", "FG3A"),
+        "FT_PCT": ("FTM", "FTA"),
+    }
+    if stat in percentage_components:
+        made_field, attempt_field = percentage_components[stat]
+        made = sum(float_or_zero(row.get(made_field)) for row in records)
+        attempts = sum(float_or_zero(row.get(attempt_field)) for row in records)
+        value = round(made / attempts, 3) if attempts else 0
+        method = f"{made_field}/{attempt_field} agregado de todos los equipos"
+    else:
+        values = [float_or_zero(row.get(stat)) for row in records if row.get(stat) not in (None, "")]
+        value = round(sum(values) / len(values), 3) if values else 0
+        method = "media simple de equipos"
+    return {
+        "SEASON": season,
+        "STAT": stat_label(stat),
+        "VALUE": value,
+        "TEAMS": len(records),
+        "METHOD": method,
+    }
 
 
 def cached_team_game_log_records(team_id: int, season: str) -> list[dict[str, Any]]:
@@ -832,6 +851,27 @@ def cached_roster_records(team_id: int, season: str) -> list[dict[str, Any]]:
     return records
 
 
+def cached_scoreboard_records(target_date: date) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    key = f"scoreboard:{target_date.isoformat()}"
+    cached = endpoint_cache_get(key)
+    if cached is not None:
+        games, lines = cached
+        return [dict(row) for row in games], [dict(row) for row in lines]
+    from nba_api.stats.endpoints import scoreboardv2
+
+    endpoint = scoreboardv2.ScoreboardV2(
+        game_date=target_date.strftime("%m/%d/%Y"),
+        league_id="00",
+        day_offset=0,
+        timeout=NBA_API_TIMEOUT_SECONDS,
+    )
+    frames = endpoint.get_data_frames()
+    games = dataframe_records(frames[0]) if frames else []
+    lines = dataframe_records(frames[1]) if len(frames) > 1 else []
+    endpoint_cache_set(key, ([dict(row) for row in games], [dict(row) for row in lines]))
+    return games, lines
+
+
 def dataframe_records(frame: Any) -> list[dict[str, Any]]:
     records = frame.to_dict("records")
     return [{str(key): clean_value(value) for key, value in row.items()} for row in records]
@@ -859,10 +899,24 @@ def clean_value(value: Any) -> Any:
 
 
 def parse_schedule_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if hasattr(value, "to_pydatetime"):
+        try:
+            return value.to_pydatetime().date()
+        except (TypeError, ValueError, AttributeError):
+            pass
     text = str(value or "").strip()
     if not text:
         return None
-    for fmt in ("%m/%d/%Y %H:%M:%S", "%Y-%m-%dT%H:%M:%SZ"):
+    normalized = text.replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(normalized).date()
+    except ValueError:
+        pass
+    for fmt in ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(text, fmt).date()
         except ValueError:
@@ -906,9 +960,37 @@ def truthy_flag(value: Any) -> bool:
 
 def int_or_zero(value: Any) -> int:
     try:
-        return int(value)
+        number = float(value)
+        if math.isnan(number) or math.isinf(number):
+            return 0
+        return int(number)
     except (TypeError, ValueError):
         return 0
+
+
+def float_or_zero(value: Any) -> float:
+    try:
+        number = float(value)
+        if math.isnan(number) or math.isinf(number):
+            return 0.0
+        return number
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def stat_label(stat: str) -> str:
+    labels = {
+        "PTS": "puntos por partido",
+        "REB": "rebotes por partido",
+        "AST": "asistencias por partido",
+        "STL": "robos por partido",
+        "BLK": "tapones por partido",
+        "EFF": "eficiencia",
+        "FG_PCT": "porcentaje de tiro",
+        "FG3_PCT": "porcentaje de triples",
+        "FT_PCT": "porcentaje de tiros libres",
+    }
+    return labels.get(stat, stat)
 
 
 def team_label(row: dict[str, Any]) -> str:
@@ -918,324 +1000,3 @@ def team_label(row: dict[str, Any]) -> str:
     if city or name:
         return f"{city} {name}".strip()
     return abbreviation
-
-
-def deterministic_api_answer(question: str, results: list[NbaApiResult]) -> str | None:
-    if len(results) != 1 or results[0].error:
-        return None
-    result = results[0]
-    if result.kind == "player_stats":
-        return player_stats_answer(question, result)
-    if result.kind == "mvp_candidates":
-        return mvp_candidates_answer(result)
-    if result.kind == "standings":
-        return standings_answer(question, result)
-    if result.kind == "playoff_picture":
-        return playoff_picture_answer(result)
-    if result.kind == "playoff_team_path":
-        return playoff_team_path_answer(question, result)
-    if result.kind == "schedule":
-        return schedule_answer(result)
-    if result.kind == "scoreboard":
-        return scoreboard_answer(result)
-    if result.kind == "roster":
-        return roster_answer(question, result)
-    if result.kind in {"team_stats", "team_games"}:
-        return team_stats_answer(result)
-    return None
-
-
-def player_stats_answer(question: str, result: NbaApiResult) -> str | None:
-    if not result.rows:
-        return f"No he encontrado estadísticas de temporada para esa consulta. [NBA API 1]"
-    row = result.rows[0]
-    player_name = result.title.removeprefix("Estadísticas de ").strip()
-    lowered = normalize_query(question)
-    stat_map = (
-        ("puntos", "PTS", "puntos por partido"),
-        ("ppg", "PTS", "puntos por partido"),
-        ("rebotes", "REB", "rebotes por partido"),
-        ("asistencias", "AST", "asistencias por partido"),
-        ("robos", "STL", "robos por partido"),
-        ("tapones", "BLK", "tapones por partido"),
-        ("bloqueos", "BLK", "tapones por partido"),
-    )
-    for token, field, label in stat_map:
-        if token in lowered and row.get(field) != "":
-            return f"{player_name} tiene {row[field]} {label} en {row.get('SEASON_ID', 'la temporada consultada')}. [NBA API 1]"
-    return (
-        f"{player_name} promedia {row.get('PTS', '-')} puntos, {row.get('REB', '-')} rebotes "
-        f"y {row.get('AST', '-')} asistencias en {row.get('SEASON_ID', 'la temporada consultada')}. [NBA API 1]"
-    )
-
-
-def mvp_candidates_answer(result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado líderes de temporada para estimar candidatos MVP. [NBA API 1]"
-    top = result.rows[0]
-    candidates = [
-        f"{row.get('PLAYER')} ({row.get('TEAM')}, EFF {row.get('EFF')}, {row.get('PTS')} PTS, {row.get('REB')} REB, {row.get('AST')} AST)"
-        for row in result.rows[:5]
-    ]
-    return (
-        "NBA Stats no confirma aquí el ganador oficial del MVP vigente; como referencia por producción/eficiencia, "
-        f"el líder es {top.get('PLAYER')} y el top de candidatos es: "
-        + "; ".join(candidates)
-        + ". [NBA API 1]"
-    )
-
-
-def standings_answer(question: str, result: NbaApiResult) -> str | None:
-    if not result.rows:
-        return "No he encontrado clasificación para esa consulta. [NBA API 1]"
-    lowered = normalize_query(question)
-    if len(result.rows) == 1:
-        row = result.rows[0]
-        team = f"{row.get('TeamCity', '')} {row.get('TeamName', '')}".strip()
-        if asks_team_record(question):
-            return f"{team} han ganado {row.get('WINS')} partidos y han perdido {row.get('LOSSES')} en la temporada regular consultada. [NBA API 1]"
-        return (
-            f"{team} va {row.get('WINS')}-{row.get('LOSSES')}, puesto {row.get('PlayoffRank')} "
-            f"de la conferencia {row.get('Conference')}. [NBA API 1]"
-        )
-    if "clasificacion" in lowered or "clasificacion" in strip_accents(lowered):
-        teams = [
-            f"{row.get('Conference')} {row.get('PlayoffRank')}. {row.get('TeamCity')} {row.get('TeamName')} ({row.get('WINS')}-{row.get('LOSSES')})"
-            for row in result.rows[:10]
-        ]
-        return "Clasificación destacada: " + "; ".join(teams) + ". [NBA API 1]"
-    return None
-
-
-def playoff_picture_answer(result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado equipos clasificados en el playoff picture consultado. [NBA API 1]"
-    teams = [
-        f"{row.get('RANK')}. {row.get('TEAM')} ({row.get('WINS')}-{row.get('LOSSES')})"
-        for row in result.rows[:10]
-    ]
-    conference = result.rows[0].get("CONFERENCE", "la conferencia") if result.rows else "la conferencia"
-    return f"En {conference}, los equipos marcados como clasificados son: " + "; ".join(teams) + ". [NBA API 1]"
-
-
-def playoff_team_path_answer(question: str, result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado partidos de playoffs para ese equipo en la temporada consultada. [NBA API 1]"
-
-    target_round = requested_playoff_round(question)
-    team_name = result.title.removeprefix("Playoffs de ").rsplit(" ", 1)[0].strip()
-    round_rows: dict[str, list[dict[str, Any]]] = {}
-    for row in result.rows:
-        label = str(row.get("ronda") or row.get("etiqueta") or "")
-        round_rows.setdefault(label, []).append(row)
-
-    reached_rounds = sorted(
-        round_rows,
-        key=playoff_round_rank,
-    )
-    highest_round = reached_rounds[-1]
-
-    if target_round:
-        target_reached = any(playoff_round_rank(label) >= playoff_round_rank(target_round) for label in reached_rounds)
-        if target_reached:
-            rows = next(
-                rows
-                for label, rows in round_rows.items()
-                if playoff_round_rank(label) >= playoff_round_rank(target_round)
-            )
-            detail = playoff_series_summary(team_name, rows)
-            return f"Sí: {team_name} aparece en {target_round}; {detail}. [NBA API 1]"
-        detail = playoff_series_summary(team_name, round_rows[highest_round])
-        return (
-            f"No: según los partidos de playoffs disponibles, {team_name} llegó hasta {highest_round}; "
-            f"{detail}. [NBA API 1]"
-        )
-
-    detail = playoff_series_summary(team_name, round_rows[highest_round])
-    return f"{team_name} llegó hasta {highest_round}; {detail}. [NBA API 1]"
-
-
-def requested_playoff_round(question: str) -> str | None:
-    lowered = normalize_query(question)
-    if any(term in lowered for term in ("nba finals", "finales nba", "final de la nba")):
-        return "NBA Finals"
-    if any(term in lowered for term in ("finales de conferencia", "final de conferencia", "conference finals")):
-        return "Conference Finals"
-    if any(term in lowered for term in ("semifinal", "semifinales", "semis", "conference semifinals")):
-        return "Conference Semifinals"
-    if any(term in lowered for term in ("primera ronda", "first round")):
-        return "First Round"
-    return None
-
-
-def normalize_playoff_round_label(label: str) -> str:
-    lowered = normalize_query(label)
-    if "nba finals" in lowered:
-        return "NBA Finals"
-    if "conf. finals" in lowered or "conference finals" in lowered:
-        return "Conference Finals"
-    if "conf. semifinals" in lowered or "conference semifinals" in lowered or "semifinals" in lowered:
-        return "Conference Semifinals"
-    if "first round" in lowered:
-        return "First Round"
-    return label.strip() or "Playoffs"
-
-
-def playoff_round_rank(label: str) -> int:
-    normalized = normalize_playoff_round_label(label)
-    order = {
-        "First Round": 1,
-        "Conference Semifinals": 2,
-        "Conference Finals": 3,
-        "NBA Finals": 4,
-    }
-    return order.get(normalized, 0)
-
-
-def playoff_series_summary(team_name: str, rows: list[dict[str, Any]]) -> str:
-    if not rows:
-        return "sin partidos detallados"
-    opponent = ""
-    wins = 0
-    losses = 0
-    for row in rows:
-        away = str(row.get("visitante") or "")
-        home = str(row.get("local") or "")
-        away_pts = int_or_zero(row.get("PTS visitante"))
-        home_pts = int_or_zero(row.get("PTS local"))
-        if not opponent:
-            opponent = home if team_name in away else away
-        if not away_pts and not home_pts:
-            continue
-        team_is_away = team_name in away
-        team_pts = away_pts if team_is_away else home_pts
-        opp_pts = home_pts if team_is_away else away_pts
-        if team_pts > opp_pts:
-            wins += 1
-        elif opp_pts > team_pts:
-            losses += 1
-    opponent_text = f" contra {opponent}" if opponent else ""
-    record_text = f" ({wins}-{losses})" if wins or losses else ""
-    return f"su última serie registrada fue{opponent_text}{record_text}"
-
-
-def schedule_answer(result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado partidos en el calendario para esa consulta. [NBA API 1]"
-    games = []
-    for row in result.rows[:5]:
-        score = ""
-        if row.get("PTS visitante") != "" or row.get("PTS local") != "":
-            score = f" ({row.get('PTS visitante', '')}-{row.get('PTS local', '')})"
-        games.append(
-            f"{row.get('fecha')}: {row.get('visitante')} vs {row.get('local')}"
-            f"{score}, {row.get('estado')}"
-        )
-    return "; ".join(games) + ". [NBA API 1]"
-
-
-def scoreboard_answer(result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado partidos para esa fecha. [NBA API 1]"
-    games = [
-        f"{row.get('visitante')} {row.get('PTS visitante', '')} - {row.get('local')} {row.get('PTS local', '')} ({row.get('estado')})"
-        for row in result.rows[:6]
-    ]
-    return "; ".join(games) + ". [NBA API 1]"
-
-
-def roster_answer(question: str, result: NbaApiResult) -> str:
-    if not result.rows:
-        return "No he encontrado plantilla para esa consulta. [NBA API 1]"
-    lowered = normalize_query(question)
-    if asks_position_roster(question):
-        candidates = roster_position_candidates(lowered, result.rows)
-        if not candidates:
-            return (
-                "NBA Stats no marca un jugador exacto para esa posición en el roster consultado; "
-                "solo devuelve etiquetas genéricas de posición. [NBA API 1]"
-            )
-        names = [f"{row.get('PLAYER')} ({row.get('POSITION')})" for row in candidates[:5]]
-        return (
-            "NBA Stats usa etiquetas genéricas de posición; los candidatos del roster para esa posición son: "
-            + ", ".join(names)
-            + ". [NBA API 1]"
-        )
-    names = [str(row.get("PLAYER")) for row in result.rows[:12]]
-    return "Plantilla consultada: " + ", ".join(names) + ". [NBA API 1]"
-
-
-def roster_position_candidates(lowered_question: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if any(term in lowered_question for term in ("base", "guard", "escolta")):
-        markers = ("G",)
-    elif any(term in lowered_question for term in ("alero", "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "forward")):
-        markers = ("F", "F-G", "F-C")
-    elif any(term in lowered_question for term in ("pivot", "pivote", "center")):
-        markers = ("C", "F-C")
-    else:
-        markers = ()
-    if not markers:
-        return rows
-    candidates = []
-    for row in rows:
-        position = str(row.get("POSITION", "")).upper()
-        if any(marker in position for marker in markers):
-            candidates.append(row)
-    return candidates
-
-
-def team_stats_answer(result: NbaApiResult) -> str | None:
-    if not result.rows:
-        return "No he encontrado estadísticas para ese equipo. [NBA API 1]"
-    row = result.rows[0]
-    if result.kind == "team_games":
-        games = [
-            f"{item.get('GAME_DATE')} {item.get('MATCHUP')}: {item.get('WL')}, {item.get('PTS')} puntos"
-            for item in result.rows[:5]
-        ]
-        return "Últimos partidos: " + "; ".join(games) + ". [NBA API 1]"
-    return (
-        f"{row.get('TEAM_NAME')} promedia {row.get('PTS')} puntos, {row.get('REB')} rebotes "
-        f"y {row.get('AST')} asistencias por partido; balance {row.get('W')}-{row.get('L')}. [NBA API 1]"
-    )
-
-
-def nba_api_results_to_prompt(results: list[NbaApiResult]) -> str:
-    if not results:
-        return ""
-    blocks = []
-    for index, result in enumerate(results, start=1):
-        if result.error:
-            blocks.append(f"[NBA API {index}] {result.title}\nError: {result.error}")
-            continue
-        rows = result.rows[:MAX_ROWS_FOR_PROMPT]
-        row_lines = []
-        for row in rows:
-            values = [f"{field}: {row.get(field, '')}" for field in result.fields if field in row]
-            row_lines.append("- " + "; ".join(values))
-        if not row_lines:
-            row_lines.append("- Sin filas devueltas para esta consulta.")
-        blocks.append(
-            f"[NBA API {index}] {result.title}\n"
-            f"Fuente: {result.source}\n"
-            f"Cache: {'sí' if result.cache_hit else 'no'}\n"
-            f"Resumen: {result.summary}\n"
-            + "\n".join(row_lines)
-        )
-    return "\n\n".join(blocks)
-
-
-def nba_api_results_to_dict(results: list[NbaApiResult]) -> list[dict[str, Any]]:
-    return [
-        {
-            "kind": result.kind,
-            "title": result.title,
-            "summary": result.summary,
-            "rows": result.rows,
-            "fields": result.fields,
-            "source": result.source,
-            "error": result.error,
-            "cache_hit": result.cache_hit,
-        }
-        for result in results
-    ]
