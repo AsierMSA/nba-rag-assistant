@@ -369,10 +369,23 @@ def local_acceleration_status() -> dict:
 def start_ollama_server() -> None:
     if ollama_is_available():
         return
+    local_ollama_hosts = (
+        "http://127.0.0.1:",
+        "http://localhost:",
+        "https://127.0.0.1:",
+        "https://localhost:",
+    )
+    if not OLLAMA_HOST.startswith(local_ollama_hosts):
+        raise RagError(
+            f"No se pudo conectar con Ollama en {OLLAMA_HOST}. "
+            "Arranca Ollama en ese host o ajusta OLLAMA_HOST. "
+            "En Docker, si usas Ollama en la maquina host, lanzalo con: "
+            "OLLAMA_HOST=0.0.0.0:11434 ollama serve"
+        )
     if not OLLAMA_BIN.exists():
         raise RagError(
-            "Ollama no esta instalado en ~/.local/bin/ollama. "
-            "Instalalo o ajusta la ruta del binario."
+            f"Ollama no esta instalado en {OLLAMA_BIN}. "
+            "Instalalo o ajusta OLLAMA_BIN en .env."
         )
 
     OLLAMA_LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -1192,6 +1205,10 @@ def find_definition_context(
     if not target:
         return None
     target_variants = definition_target_variants(target, source_preference)
+    if source_preference is None:
+        glossary_context = glossary_definition_context(target_variants)
+        if glossary_context:
+            return glossary_context
 
     candidate_pdfs = list(candidate_source_files(source_preference))
     if not candidate_pdfs:
@@ -1328,14 +1345,20 @@ def definition_window_for_variants(
         if phrase_position != -1:
             vicinity = lowered[max(0, phrase_position - 80): phrase_position + 180]
             score = 3.5
-            if "referred to as" in vicinity:
+            escaped_variant = re.escape(variant.lower())
+            if re.search(rf"\bmeans\s+(?:the\s+|this\s+|an?\s+)?{escaped_variant}", vicinity):
+                score += 2.5
+            if "following meanings" in vicinity and "means" in vicinity:
+                score += 0.8
+            if (
+                "collective bargaining" in variant.lower()
+                and "between the nba and the players association" in vicinity
+            ):
                 score += 2.0
             if variant.lower() in {"luxury tax", "tax", "tax level"} and "required to pay a tax" in vicinity:
                 score += 4.0
             if variant.lower() in {"luxury tax", "tax", "tax level"} and "exceeds the tax level" in vicinity:
                 score += 2.0
-            if '"' in vicinity or "“" in vicinity or "”" in vicinity:
-                score += 1.0
             if score > best_score:
                 best_position = phrase_position
                 best_score = score
@@ -1436,6 +1459,10 @@ def lexical_overlap_score(question: str, content: str) -> float:
         "right of first refusal",
         "restricted free agent",
         "qualifying veteran free agent exception",
+        "collective bargaining agreement",
+        "collective bargaining",
+        "nba and the players association",
+        "players association",
         "play-in",
         "in-season tournament",
         "nba cup",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -79,9 +80,19 @@ def env_bool(name: str, default: bool = False) -> bool:
 DOCS_DIR = PROJECT_ROOT / "docs"
 DATA_DIR = PROJECT_ROOT / "data"
 DB_PATH = DATA_DIR / "rag_index.db"
-OLLAMA_HOST = "http://127.0.0.1:11434"
-OLLAMA_BIN = Path("/home/asier/.local/bin/ollama")
-OLLAMA_LOG = Path("/home/asier/.local/share/ollama/serve.log")
+OLLAMA_HOST = env_text("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_BIN = Path(
+    env_text(
+        "OLLAMA_BIN",
+        shutil.which("ollama") or str(Path.home() / ".local" / "bin" / "ollama"),
+    )
+)
+OLLAMA_LOG = Path(
+    env_text(
+        "OLLAMA_LOG",
+        str(Path.home() / ".local" / "share" / "ollama" / "serve.log"),
+    )
+)
 DEFAULT_LOCAL_EMBED_MODEL = "nomic-embed-text"
 DEFAULT_EMBED_MODEL = "google:auto-free"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"

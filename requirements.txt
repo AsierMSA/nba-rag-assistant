@@ -1,2 +1,4 @@
 qdrant-client
 nba_api
+fastapi
+uvicorn[standard]

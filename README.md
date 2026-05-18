@@ -4,8 +4,9 @@ Proyecto base para el TFM sobre un asistente RAG orientado a normativa y datos d
 
 ## Estado actual
 
-Esta primera version incluye scripts sencillos en Python para probar un modelo local
-ejecutado con Ollama y un MVP inicial de RAG sobre PDFs normativos de la NBA.
+La version actual incluye scripts CLI, una API FastAPI con streaming NDJSON y
+documentacion OpenAPI automatica, una UI web tipo chatbot y un MVP RAG sobre PDFs
+normativos de la NBA con Qdrant como backend vectorial recomendado.
 
 ## Estructura
 
@@ -36,6 +37,7 @@ nba-rag-assistant/
 ## Requisitos
 
 - Python 3.10 o superior
+- Docker y Docker Compose para el despliegue reproducible
 - Ollama ejecutandose en `http://127.0.0.1:11434`
 - Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct`;
   el modo rapido usa `qwen2.5:1.5b`
@@ -80,6 +82,62 @@ GEMINI_API_KEY=tu_api_key
 Las comillas son opcionales mientras la clave no tenga espacios. El proyecto
 carga `.env` automaticamente al ejecutar los scripts, y `.gitignore` evita que
 ese archivo se comitee.
+
+## Dockerizacion completa
+
+El proyecto incluye un despliegue reproducible con `docker-compose.yml`:
+
+- `qdrant`: base vectorial persistente.
+- `api`: API FastAPI en `http://localhost:8000`.
+- `frontend`: Nginx sirviendo la UI en `http://localhost:8080` y proxy de `/api`.
+- `ollama`: opcional mediante perfil Compose.
+
+Arranque usando un Ollama ya instalado en tu maquina host:
+
+```bash
+systemctl --user enable --now ollama.service  # si usas el servicio de usuario incluido en tu entorno
+docker compose up --build
+```
+
+Si no usas `systemd --user`, arranca Ollama manualmente exponiendolo al bridge
+de Docker:
+
+```bash
+OLLAMA_HOST=0.0.0.0:11434 ollama serve
+```
+
+Despues abre:
+
+```text
+Frontend: http://localhost:8080
+API docs: http://localhost:8000/docs
+OpenAPI:  http://localhost:8000/openapi.json
+```
+
+Si quieres que Compose arranque tambien Ollama:
+
+```bash
+DOCKER_OLLAMA_HOST=http://ollama:11434 docker compose --profile ollama up --build
+```
+
+En otra terminal puedes descargar los modelos dentro del contenedor:
+
+```bash
+docker compose exec ollama ollama pull qwen2.5:3b-instruct
+docker compose exec ollama ollama pull qwen2.5:1.5b
+docker compose exec ollama ollama pull gemma3:4b
+```
+
+Indexar los PDFs contra el Qdrant de Compose:
+
+```bash
+docker compose run --rm api python scripts/ingest_docs.py --vector-backend qdrant
+```
+
+Compose lee `.env` para variables como `GEMINI_API_KEY`. Dentro de Docker, si
+quieres cambiar el runtime de Ollama usa `DOCKER_OLLAMA_HOST`; se evita reutilizar
+`OLLAMA_HOST=http://127.0.0.1:11434` porque dentro de un contenedor apuntaria a
+la propia API.
 
 Comprobar estado del servidor y modelos:
 
@@ -173,8 +231,9 @@ QDRANT__STORAGE__STORAGE_PATH=./data/qdrant ./tools/qdrant/bin/qdrant --disable-
 ```
 
 Por defecto escucha en `http://127.0.0.1:6333`.
-La UI web (`scripts/web_chat.py`) intenta arrancar este binario automaticamente
-si Qdrant no esta ya disponible.
+La API FastAPI (`scripts/web_chat.py`) intenta arrancar este binario
+automaticamente en modo local si Qdrant no esta ya disponible. En Docker Compose,
+Qdrant se ejecuta como servicio separado.
 
 ### 2) Configurar variables de entorno
 
@@ -275,6 +334,14 @@ Despues abre:
 
 ```text
 http://127.0.0.1:8000
+```
+
+La aplicacion local se sirve con FastAPI/Uvicorn. La documentacion interactiva
+queda disponible en:
+
+```text
+http://127.0.0.1:8000/docs
+http://127.0.0.1:8000/openapi.json
 ```
 
 La interfaz permite consultar en modo respuesta, ver solo fuentes recuperadas,
@@ -425,6 +492,10 @@ Referencias utiles para justificar la metodologia:
 - La ingesta solicita embeddings por lotes a Ollama usando `--batch-size`,
   reduciendo llamadas HTTP frente a la version chunk a chunk.
 - La UI usa streaming local para mostrar la respuesta mientras se genera.
+- La parte web corre ahora sobre FastAPI, con validacion Pydantic y OpenAPI
+  automatico para defensa academica y pruebas de integracion.
+- Docker Compose orquesta Qdrant, API, frontend Nginx y Ollama opcional para
+  reproducibilidad completa.
 - Ollama recibe parametros de runtime desde `.env` y expone diagnostico de
   aceleracion local en la UI.
 - La UI incluye perfiles Rapida/Normal/Precisa y muestra conteos reales de

@@ -246,6 +246,10 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("Salary Cap", balance_query)
         self.assertIn("Right of First Refusal", balance_query)
 
+        bargain_query = build_retrieval_query("A que se refiere el CBA con bargain?", "cba")
+        self.assertIn("collective bargaining", bargain_query)
+        self.assertIn("NBA and the Players Association", bargain_query)
+
     def test_vector_search_query_skips_llm_translation_by_default(self) -> None:
         old_translate = rag_core.translate_to_english_for_retrieval
         rag_core.translate_to_english_for_retrieval = lambda text, model=DEFAULT_EMBED_MODEL: "translated"
@@ -284,6 +288,15 @@ class RagCoreTests(unittest.TestCase):
         assert context is not None
         self.assertEqual(context.source_file, "CBA_removed.pdf")
         self.assertIn("Qualifying Offer", context.content)
+
+    def test_find_definition_context_prefers_cba_party_definition_for_bargaining(self) -> None:
+        context = find_definition_context("A que se refiere el CBA con bargain?", "cba")
+
+        self.assertIsNotNone(context)
+        assert context is not None
+        self.assertEqual(context.source_file, "CBA_removed.pdf")
+        self.assertIn("collective bargaining agreement", context.content)
+        self.assertIn("NBA and the Players Association", context.content)
 
     def test_extract_definition_target_fallback_ignores_generic_nba(self) -> None:
         target = extract_definition_target("Cuanto dura un partido de la NBA?")
