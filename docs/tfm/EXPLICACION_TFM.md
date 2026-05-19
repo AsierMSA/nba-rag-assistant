@@ -1,392 +1,375 @@
-# Explicacion sencilla de los avances del TFM
+# Explicacion para presentar el TFM en 15 minutos
 
-Este documento resume el estado actual del proyecto y los cambios realizados,
-con lenguaje sencillo para poder explicarlo en una reunion o defensa tecnica.
+Este documento esta pensado como guion oral para una presentacion tecnica corta.
+La idea no es leerlo literalmente, sino usarlo para contar la historia del
+proyecto de forma clara: como empezo, que decisiones tecnicas se fueron tomando,
+como funciona ahora, que falta por mejorar y como se puede evaluar.
 
-## 1. Idea general del proyecto
+## 1. Resumen en una frase
 
-El proyecto es un asistente RAG sobre documentos de la NBA.
+El proyecto es un asistente RAG sobre normativa y datos de la NBA que combina
+documentos oficiales, embeddings, un modelo generativo local y, ademas, consultas
+vivas a la NBA API cuando la pregunta lo requiere.
 
-RAG significa "Retrieval-Augmented Generation". En terminos simples:
+## 2. Como empezamos
 
-1. Primero se buscan fragmentos relevantes en documentos reales.
-2. Luego se pasan esos fragmentos al modelo de lenguaje.
-3. El modelo responde usando ese contexto, en vez de responder solo con su
-   conocimiento interno.
+La primera version del proyecto era bastante simple: queriamos un sistema local
+que pudiese responder preguntas sobre la NBA sin depender de internet ni de un
+chatbot generalista que inventara respuestas.
 
-En este caso, los documentos son PDFs normativos de la NBA:
+En esa fase inicial trabajamos con:
 
-- El CBA, relacionado con contratos, salary cap, luxury tax, traspasos, etc.
-- El reglamento oficial de juego, relacionado con faltas, pasos, reloj de tiro,
-  arbitraje, violaciones, etc.
+- LLMs locales mediante Ollama.
+- SQLite como almacenamiento sencillo para fragmentos y metadatos.
+- PDFs normativos de la NBA como fuente principal.
+- Un flujo basico de ingesta y consulta.
 
-La idea principal es que el asistente no "invente" la respuesta, sino que busque
-primero en las fuentes cargadas y cite de donde ha sacado la informacion.
+En ese momento el objetivo era validar la idea, no construir aun una solucion
+perfecta. Lo importante era demostrar que podiamos extraer texto, dividirlo en
+fragmentos, recuperar contexto relevante y generar una respuesta util.
 
-## 2. Estado inicial del proyecto
+## 3. Cronologia real del proyecto
 
-El proyecto ya tenia una primera version funcional:
+Mirando el historial del README, la evolucion se ve bastante clara:
 
-- Scripts basicos para hablar con un modelo local mediante Ollama.
-- Una carpeta `docs/` con PDFs de normativa NBA.
-- Un script de indexacion para convertir PDFs en fragmentos.
-- Un script de pregunta-respuesta para consultar los documentos indexados.
-- Una base SQLite local para guardar fragmentos y embeddings.
+### 3.1. Arranque inicial
 
-Es decir, ya existia un MVP de RAG local, pero todavia era bastante basico y
-necesitaba mejoras de reproducibilidad, control y evaluacion.
+Al principio solo habia scripts para hablar con Ollama desde terminal. Era una
+prueba de concepto muy pequeña para verificar que un modelo local podia servir
+como base del TFM.
 
-## 3. Que hace ahora el flujo RAG
+### 3.2. Primer MVP RAG
 
-El flujo actual funciona asi:
+Despues se anadio el primer flujo documental: carpetas `docs/`, scripts de
+ingesta y consulta, y SQLite como almacenamiento local. En esa fase el proyecto
+ya podia responder preguntas sobre PDFs de normativa NBA, pero todavia era un
+MVP bastante simple.
 
-1. Se leen los PDFs de la carpeta `docs/`.
-2. Se extrae el texto de cada PDF con `pdftotext`.
-3. El texto se divide en fragmentos mas pequenos, llamados chunks.
-4. Cada chunk se transforma en un embedding.
-5. Los chunks y sus embeddings se guardan en SQLite.
-6. Cuando el usuario hace una pregunta, tambien se calcula un embedding de la
-   pregunta.
-7. El sistema busca los chunks mas parecidos a la pregunta.
-8. Esos chunks se envian al modelo de lenguaje como contexto.
-9. El modelo genera una respuesta citando las fuentes recuperadas.
+### 3.3. Mejora de la ingesta y la consulta
 
-Una forma sencilla de explicarlo:
+Mas adelante se reforzo la parte documental con una ingesta incremental mas
+controlada, opciones como `--dry-run`, `--force`, `--reset`, control del
+chunking y mejoras en `ask_docs.py` para inspeccionar solo el contexto
+recuperado.
 
-> El sistema primero busca en los PDFs las partes mas relacionadas con la
-> pregunta y luego le pide al modelo que responda solo con esa informacion.
+Este paso fue importante porque el proyecto dejo de ser solo una prueba para
+convertirse en una pipeline que ya se podia repetir y depurar.
 
-## 4. Mejoras realizadas en la ingesta de documentos
+### 3.4. Cambio de embeddings
 
-La ingesta es el proceso de preparar los PDFs para que el asistente pueda
-consultarlos.
+Despues llegaron los cambios de embeddings. Primero se incorporaron opciones
+locales, y luego Gemini con una estrategia de fallback. Eso mejoro bastante la
+calidad de la recuperacion, porque el sistema empezo a distinguir mejor entre
+preguntas parecidas pero no identicas.
 
-Antes, el script de ingesta era mas limitado. Ahora se ha mejorado bastante.
+### 3.5. Integracion de Qdrant
 
-### 4.1. CLI real para la ingesta
+Cuando el volumen y la ambicion del proyecto crecieron, pasamos a Qdrant como
+back-end vectorial. Ese fue el punto en el que la arquitectura dejo de depender
+solo de SQLite para la recuperacion principal.
 
-Ahora `scripts/ingest_docs.py` tiene una interfaz de comandos mas completa.
+### 3.6. Añadir consultas vivas con nba_api
 
-Ejemplos:
+Despues se incorporo la NBA API para que el sistema pudiese responder tambien
+con datos estructurados y actuales. Eso dio al proyecto una segunda capa: ya no
+solo consultaba documentos, tambien podia usar funciones predefinidas.
 
-```bash
-python3 scripts/ingest_docs.py --help
-python3 scripts/ingest_docs.py --dry-run
-python3 scripts/ingest_docs.py --force
-python3 scripts/ingest_docs.py --reset
-python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
-python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
-```
+### 3.7. Empaquetado y experiencia de uso
 
-Esto permite controlar mejor la indexacion desde terminal.
+Mas tarde llegaron Docker, Docker Compose, la UI web tipo chatbot y finalmente
+la API FastAPI. Con eso el proyecto gano reproducibilidad, mejor demo y un flujo
+de uso mucho mas cercano a un producto real.
 
-### 4.2. Modo dry-run
+## 4. La evolucion del proyecto
 
-Se ha anadido `--dry-run`.
+El proyecto fue evolucionando por capas, y cada cambio soluciono una limitacion
+concreta.
 
-Sirve para ver que documentos se reindexarian sin llamar a Ollama y sin cambiar
-la base de datos.
+### 3.1. Primer paso: LLMs locales y SQLite
 
-Esto es util porque generar embeddings puede tardar. Con `--dry-run` se puede
-comprobar antes si realmente hace falta recalcular algo.
+Empezamos con una arquitectura muy sencilla: un modelo local que respondia a
+preguntas y una base SQLite para guardar la informacion de los documentos.
 
-Ejemplo:
+Esto tenia una ventaja clara: era facil de montar, facil de entender y muy util
+para prototipar. Pero tambien tenia limitaciones:
 
-```bash
-python3 scripts/ingest_docs.py --dry-run
-```
+- La recuperacion era todavia bastante basica.
+- SQLite servia para empezar, pero no era la mejor opcion si queriamos escalar
+  o separar claramente el indice vectorial del resto de datos.
+- La experimentacion era poco reproducible si cambiabamos parametros sin control.
 
-### 4.3. Reindexacion incremental mas controlada
+### 3.2. Segundo paso: mejora de embeddings
 
-El sistema ahora guarda mas informacion sobre cada PDF indexado:
+Despues mejoramos la parte de embeddings, porque entendimos que la calidad del
+sistema dependia mucho de como representabamos semantica y contexto.
 
-- Nombre del archivo.
-- Tamano del archivo.
-- Fecha de modificacion.
-- Version del indice.
-- Modelo de embeddings usado.
-- Tamano de chunk.
-- Solapamiento entre chunks.
+En un RAG, no basta con partir el texto y guardarlo: hay que convertir cada
+fragmento en una representacion que permita buscar por significado, no solo por
+palabras literales. Esa fue la base de todo el salto posterior hacia mejores
+embeddings y una recuperacion mas fiable.
 
-Esto significa que el sistema puede decidir mejor si un documento necesita ser
-reindexado.
+Esa fase fue importante porque nos enseño que el rendimiento del sistema no lo
+da solo el LLM; tambien depende mucho de la recuperacion.
 
-Por ejemplo, si se cambia el `chunk-size`, ya no se reutiliza un indice antiguo
-que fue creado con otra configuracion.
+### 3.3. Tercer paso: cambio a Qwen como modelo generativo
 
-### 4.4. Reemplazo mas seguro de chunks
+Mas adelante adoptamos Qwen como modelo generativo principal.
 
-Se ha cambiado la logica para que la reindexacion sea mas segura.
+Esto fue un cambio importante porque nos permitio trabajar con un modelo local
+robusto, adecuado para respuestas en lenguaje natural y compatible con el
+planteamiento offline del proyecto.
 
-Antes, un riesgo tipico era borrar chunks antiguos y que luego fallase Ollama a
-mitad del proceso. Eso podia dejar el indice incompleto.
+La idea no era solo cambiar un modelo por otro, sino buscar una configuracion
+mas estable para el flujo completo: mejor respuesta, menos dependencia externa y
+una base mas seria para evaluar resultados.
 
-Ahora se preparan los nuevos registros y se reemplazan de forma mas controlada.
-La idea es reducir el riesgo de dejar la base en un estado inconsistente.
+### 3.4. Cuarto paso: migracion de SQLite a Qdrant
 
-### 4.5. Limpieza de documentos eliminados
+Cuando el sistema empezo a crecer, SQLite se quedo corto para la parte vectorial.
+Por eso migramos a Qdrant como backend vectorial.
 
-Si un PDF desaparece de `docs/`, el sistema puede eliminar tambien sus registros
-antiguos de SQLite.
+Qdrant aporta varias ventajas:
 
-Esto evita que el asistente responda usando documentos que ya no forman parte
-del corpus actual.
+- Indexado vectorial mas adecuado para RAG.
+- Mejor estructura para consultas por similitud.
+- Persistencia y separacion clara entre datos y embeddings.
+- Mejor base para experimentar con recuperacion semantica.
 
-## 5. Mejoras en las preguntas al RAG
+Este cambio marca el paso de un prototipo muy sencillo a una arquitectura mas
+realista y mas cercana a un sistema que podria mantenerse en el tiempo.
 
-El script principal de consulta es:
+### 3.5. Quinto paso: Docker
 
-```bash
-python3 scripts/ask_docs.py "pregunta"
-```
+Tambien dockerizamos el proyecto.
 
-Se han anadido varias mejoras.
+Docker se usa para que el sistema sea reproducible: que otra persona pueda
+levantarlo sin tener que reconstruir manualmente todo el entorno, las versiones
+de dependencias o los servicios auxiliares.
 
-### 5.1. Modo context-only
+En la practica, Docker sirve para:
 
-Ahora existe:
+- Unificar el entorno de ejecucion.
+- Evitar problemas de dependencias locales.
+- Levantar facilmente la API, el frontend, Qdrant y los servicios asociados.
+- Poder demostrar el proyecto de forma consistente en cualquier equipo.
 
-```bash
-python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 1 --context-only
-```
+En un TFM esto es importante porque no basta con que el codigo funcione en tu
+ordenador; tiene que poder presentarse, repetirse y justificarse.
 
-Este modo solo muestra los fragmentos recuperados, sin pedir al modelo que
-genere una respuesta final.
+### 3.6. Sexto paso: uso de la NBA API
 
-Es muy util para depurar RAG, porque permite separar dos problemas:
+Ademas de los documentos, el sistema ya es capaz de consultar la NBA API.
 
-- Si la recuperacion es mala, el sistema no esta encontrando buenos fragmentos.
-- Si la recuperacion es buena pero la respuesta es mala, el problema esta mas en
-  la generacion del modelo.
+Esto cambia el proyecto porque deja de ser solo un buscador sobre PDFs y pasa a
+ser un sistema hibrido:
 
-En otras palabras:
+- Parte documental: consulta normativa, reglamentos y documentos cargados.
+- Parte funcional: consulta datos vivos a traves de funciones predefinidas.
 
-> `--context-only` permite comprobar si el buscador documental esta trayendo la
-> informacion correcta antes de juzgar la respuesta del modelo.
+La idea es que el LLM no tenga que inventar una llamada a la API. En su lugar,
+el sistema detecta la intencion de la pregunta, decide si necesita una funcion
+especifica y mezcla la respuesta del modelo con resultados estructurados.
 
-### 5.2. Seleccion del modelo de embeddings
+Eso permite preguntas del tipo:
 
-Ahora se puede indicar que modelo de embeddings usar para la pregunta:
+- "Quien gano el ultimo partido de tal equipo?"
+- "Como va la estadistica de tal jugador?"
+- "Que dice la normativa sobre tal caso?"
 
-```bash
-python3 scripts/ask_docs.py "What is the salary cap?" --embedding-model nomic-embed-text
-```
+Con esto, el sistema ya no responde solo con documentos, sino con una mezcla de
+razonamiento linguistico y herramientas concretas.
 
-Esto deja el sistema preparado para comparar modelos de embeddings en el futuro.
+## 5. Como funciona actualmente
 
-### 5.3. Validaciones de parametros
+Hoy el sistema puede explicarse como una tuberia con varias piezas conectadas.
 
-Se han anadido validaciones para evitar parametros invalidos, por ejemplo:
+### 5.1. Ingesta de documentos
 
-- `--top-k` debe ser mayor que cero.
-- `--max-chunk-chars` debe ser mayor que cero.
+Primero se leen los PDFs de la carpeta de documentacion.
+Despues se extrae el texto, se divide en chunks y se genera un embedding para
+cada fragmento.
 
-Esto mejora la robustez del script y evita errores confusos.
+Esos fragmentos se guardan junto con su metadato y su representacion vectorial.
+La ingesta es incremental, asi que no hace falta recalcular todo si los
+documentos no han cambiado.
 
-## 6. Como recupera informacion el sistema
+### 5.2. Recuperacion de contexto
 
-La recuperacion no se basa solo en buscar palabras exactas.
+Cuando el usuario hace una pregunta, el sistema busca primero los fragmentos mas
+relevantes.
 
-Combina varias senales:
+La recuperacion no depende solo de coincidencia literal. Combina varias señales:
 
-1. Similitud semantica con embeddings.
-2. Coincidencias lexicas con palabras importantes.
-3. Heuristicas para detectar si una pregunta parece del CBA o del reglamento.
-4. Alias terminologicos entre espanol e ingles.
-5. Busqueda especial de definiciones cuando la pregunta es del tipo "que es X".
+- Similitud semantica.
+- Coincidencias de palabras clave.
+- Heuristicas sobre si la pregunta pertenece mas a reglamento o a CBA.
+- Alias terminologicos entre espanol e ingles.
+- Busqueda de definiciones cuando la pregunta pide una explicacion de un concepto.
 
-Ejemplo:
+Eso es importante porque la documentacion oficial esta en ingles, pero el usuario
+puede preguntar en espanol.
 
-Si el usuario pregunta por "pasos", el sistema puede expandir la busqueda con
-terminos como:
+### 5.3. Generacion de respuesta
 
-- `steps`
-- `pivot foot`
-- `traveling`
-- `traveling violation`
+Una vez recuperado el contexto, el modelo generativo responde usando esos
+fragmentos.
 
-Esto es importante porque los documentos oficiales estan en ingles, pero el
-usuario puede preguntar en espanol.
+El sistema intenta que la respuesta sea apoyada en fuentes y no en suposiciones.
+La filosofia es simple: primero recuperar bien, luego generar mejor.
 
-## 7. Pruebas anadidas
+### 5.4. Uso de herramientas para nba_api
 
-Se ha creado una carpeta `tests/` con pruebas unitarias del core RAG.
+Cuando la pregunta no es documental, el sistema puede activar funciones
+predefinidas conectadas con nba_api.
 
-Se ejecutan con:
+Ese enfoque es importante porque evita pedirle al LLM que improvise datos que
+deberian salir de una fuente estructurada. En la practica, el sistema mezcla:
 
-```bash
-python3 -m unittest discover -s tests
-```
+- razonamiento del modelo,
+- recuperacion documental,
+- y llamadas a funciones concretas.
 
-Estas pruebas no dependen de Ollama ni de los PDFs reales. Por eso son rapidas y
-sirven para comprobar logica interna.
+## 6. Que tiene de especial la version actual
 
-Cubren aspectos como:
+La version actual no es solo un prototipo que responde preguntas. Ya tiene una
+base tecnica bastante mas solida.
 
-- Division de texto en chunks.
-- Deteccion de fuente preferida: CBA o reglas.
-- Expansion de terminos en espanol a terminos en ingles.
-- Ranking de chunks respetando la fuente preferida.
-- Compatibilidad con esquemas antiguos de SQLite.
-- Guardado y reemplazo de chunks en la base de datos.
+Lo mas importante es que ahora el proyecto:
 
-Esto es importante para el TFM porque empieza a convertir el proyecto en algo
-mas reproducible y menos artesanal.
+- usa una arquitectura hibrida entre RAG y herramientas externas,
+- esta preparado para consultar documentos y datos vivos,
+- separa mejor almacenamiento, recuperacion y generacion,
+- es reproducible con Docker,
+- y puede evaluarse de forma mas seria.
 
-## 8. README actualizado
+En otras palabras, ya no es solo "un chat con PDFs", sino una plataforma para
+experimentar con consulta documental y consulta estructurada de datos NBA.
 
-Se ha actualizado el `README.md` para documentar:
+## 7. Potencial del sistema
 
-- Como indexar documentos.
-- Como usar las nuevas opciones de ingesta.
-- Como hacer preguntas.
-- Como usar `--context-only`.
-- Como ejecutar los tests.
-- Cual es el siguiente paso recomendado.
+El potencial del proyecto esta en que puede crecer en varias direcciones sin
+romper la base actual.
 
-Esto ayuda a que otra persona pueda ejecutar el proyecto sin depender de
-explicaciones externas.
+### 7.1. Mejoras en el dominio documental
 
-## 9. Comandos usados para verificar
+Se puede ampliar el corpus con mas documentos NBA, historicos o de analisis.
+Tambien se pueden mejorar los chunkings, los rankings y la deteccion de fuente
+preferente.
 
-Se verifico que el codigo compila:
+### 7.2. Mejoras en consultas vivas
 
-```bash
-python3 -m py_compile src/rag_core.py scripts/*.py
-```
+La integracion con nba_api permite dar respuestas mas utiles y actuales.
+Eso abre la puerta a crear asistentes que no solo expliquen reglas, sino que
+tambien consulten estadisticas, partidos y contexto de competiciones.
 
-Se ejecutaron los tests:
+### 7.3. Mejoras en experiencia de uso
 
-```bash
-python3 -m unittest discover -s tests
-```
+La interfaz web tipo chatbot hace que el sistema sea mas demostrable y mas
+facil de usar en una defensa o demo.
 
-Se comprobo la ayuda de la ingesta:
+### 7.4. Mejoras en calidad de respuesta
 
-```bash
-python3 scripts/ingest_docs.py --help
-```
+Todavia se puede refinar la calidad del modelo, la estrategia de recuperacion y
+la combinacion entre documentos y herramientas.
 
-Se probo la recuperacion sin generacion:
+## 8. Evaluacion
 
-```bash
-python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 1 --context-only
-```
+Una parte importante del TFM no es solo construir el sistema, sino poder
+evaluarlo.
 
-Tambien se comprobo que no hubiera problemas de formato en el diff:
+La evaluacion que tiene sentido aqui deberia mirar varias capas:
 
-```bash
-git diff --check
-```
+### 8.1. Evaluacion de recuperacion
 
-## 10. Como explicarlo al profesor en pocas frases
+Comprobar si el sistema trae los fragmentos correctos antes de generar la
+respuesta.
 
-Una explicacion corta podria ser:
+Aqui se pueden medir cosas como:
 
-> He construido una primera version local de un asistente RAG para consultar
-> normativa NBA. El sistema indexa PDFs oficiales, los divide en fragmentos,
-> genera embeddings con Ollama y guarda todo en SQLite. Cuando se hace una
-> pregunta, recupera los fragmentos mas relevantes y genera una respuesta basada
-> en esas fuentes.
+- precision en top-k,
+- recall de fragmentos relevantes,
+- calidad del ranking,
+- efecto del chunk size,
+- efecto del overlap,
+- diferencia entre embeddings.
 
-Otra explicacion un poco mas tecnica:
+### 8.2. Evaluacion de generacion
 
-> La mejora principal ha sido hacer la pipeline mas reproducible: la ingesta es
-> incremental, guarda metadatos de configuracion, permite dry-run, reindexacion
-> forzada y control del chunking. Ademas, he anadido un modo para inspeccionar
-> solo el contexto recuperado y tests unitarios para validar partes clave del
-> sistema.
+Una vez que el contexto es correcto, se puede evaluar si la respuesta:
 
-## 11. Por que estas mejoras son importantes para un TFM
+- esta bien explicada,
+- se apoya en las fuentes,
+- evita alucinaciones,
+- y responde de forma util.
 
-Estas mejoras son importantes porque un TFM no deberia limitarse a que "funcione
-una vez". Tiene que poder explicarse, repetirse y evaluarse.
+### 8.3. Evaluacion de la parte hibrida
 
-Con estos cambios:
+En las consultas con nba_api, la evaluacion debe comprobar si el sistema elige
+bien entre:
 
-- Se puede saber cuando se ha reindexado un documento y por que.
-- Se puede cambiar la configuracion de chunks de forma controlada.
-- Se puede inspeccionar la recuperacion antes de mirar la respuesta generada.
-- Se puede comprobar parte del sistema con tests automaticos.
-- Se puede documentar mejor el proceso experimental.
+- responder con documentos,
+- responder con funciones,
+- o combinar ambas cosas.
 
-Esto prepara el proyecto para la siguiente fase: evaluacion.
+### 8.4. Evaluacion comparativa
 
-## 12. Limitaciones actuales
+Tambien tiene mucho sentido comparar configuraciones:
 
-Aunque el sistema ya funciona, todavia hay limitaciones:
+- distintos modelos generativos,
+- distintos embeddings,
+- distintos valores de top-k,
+- distintos chunks,
+- SQLite frente a Qdrant,
+- consultas solo documentales frente a consultas hibridas.
 
-- La calidad depende mucho del modelo local usado en Ollama.
-- La recuperacion todavia se basa en heuristicas simples.
-- No hay todavia un conjunto formal de preguntas de evaluacion.
-- No se calculan metricas como precision@k o recall@k.
-- La respuesta generada puede variar segun el modelo y la configuracion.
+Eso da una parte experimental mucho mas fuerte para el TFM.
 
-Estas limitaciones no son necesariamente un problema. De hecho, ayudan a definir
-los siguientes pasos del TFM.
+## 9. Como contarlo en una presentacion de 15 minutos
 
-## 13. Siguiente paso recomendado
+Una forma natural de explicarlo seria esta:
 
-El siguiente paso mas natural es crear un conjunto de evaluacion.
+### Minutos 0-2: problema y objetivo
 
-Por ejemplo, un archivo con preguntas como:
+Explicar que queriamos un asistente sobre la NBA que no dependiera solo de
+memoria generativa, sino de fuentes reales y consultas de datos.
 
-- Pregunta del usuario.
-- Documento correcto esperado.
-- Pagina o fragmento esperado.
-- Respuesta esperada o resumen de referencia.
+### Minutos 2-5: primeros pasos
 
-Con eso se podrian comparar configuraciones:
+Contar que empezamos con LLMs locales y SQLite, con un MVP sencillo para validar
+la idea.
 
-- Diferentes tamanos de chunk.
-- Diferentes valores de `top-k`.
-- Diferentes modelos de embeddings.
-- Diferentes modelos generativos.
+### Minutos 5-8: evolucion tecnica
 
-Asi el TFM pasaria de "he construido un sistema RAG" a "he construido y evaluado
-un sistema RAG bajo varias configuraciones".
+Explicar el cambio de embeddings, el uso de Qwen, la migracion a Qdrant y por
+que Docker fue necesario para reproducibilidad.
 
-## 14. Nueva mejora: UI web tipo chatbot y optimizacion
+### Minutos 8-11: sistema actual
 
-Se ha anadido una interfaz web local para consultar el sistema como un chatbot:
+Detallar como funciona ahora la parte RAG y como se integra nba_api con
+funciones predefinidas.
 
-```bash
-python3 scripts/web_chat.py
-```
+### Minutos 11-13: evaluacion
 
-La aplicacion queda disponible en:
+Hablar de como se puede medir recuperacion, calidad de respuesta y comparacion
+entre configuraciones.
 
-```text
-http://127.0.0.1:8000
-```
+### Minutos 13-15: potencial y cierre
 
-La UI no sustituye al script de terminal, sino que usa el mismo nucleo RAG. Esto
-es importante porque evita tener dos implementaciones distintas de la misma
-logica.
+Cerrar con lo que ya funciona, lo que falta y por que el proyecto tiene recorrido
+como asistente hibrido de documentos y datos.
 
-Funcionalidades nuevas de la interfaz:
+## 10. Frase corta para defensa
 
-- Modo respuesta normal con citas.
-- Modo "solo fuentes" para inspeccionar la recuperacion sin generacion.
-- Modo comparacion entre reglas NBA y CBA.
-- Seleccion de fuente: automatico, reglas o CBA.
-- Ajuste de `top-k` y longitud maxima de contexto.
-- Cambio de modelo generativo y modelo de embeddings desde la propia interfaz.
-- Panel de estado del indice con numero de documentos y chunks.
+Si necesitas resumirlo en una frase, puedes decir algo como esto:
 
-Tambien se ha optimizado el programa:
+> Empecé con un prototipo RAG sencillo sobre SQLite y documentos NBA, y el
+> proyecto ha ido evolucionando hacia un sistema hibrido mas robusto: usa
+> Qwen como modelo generativo, Qdrant como base vectorial, Docker para hacerlo
+> reproducible, y nba_api para combinar respuestas documentales con consultas
+> vivas a funciones predefinidas.
 
-- Se ha creado `retrieve_context` en `src/rag_core.py` para centralizar la
-  recuperacion.
-- `scripts/ask_docs.py` ahora reutiliza esa funcion en vez de repetir la logica.
-- Las consultas usan cache del indice SQLite mientras la base de datos no cambie.
-- La ingesta usa embeddings por lotes con `embed_texts`, reduciendo llamadas HTTP
-  a Ollama.
-- El servidor web usa streaming para mostrar la respuesta mientras se genera.
+## 11. Frase de cierre
 
-Como explicacion breve para la memoria:
-
-> La incorporacion de una UI tipo chatbot mejora la usabilidad del prototipo y
-> permite probar el RAG de forma mas cercana a un producto real. Al mismo tiempo,
-> la logica de recuperacion se ha centralizado y optimizado, reduciendo
-> duplicacion de codigo y llamadas innecesarias durante la ingesta y consulta.
+La idea final del proyecto no es solo responder preguntas, sino construir un
+asistente NBA que mezcle conocimiento documental, datos actualizados y una
+evaluacion que permita justificar tecnicamente cada mejora.
