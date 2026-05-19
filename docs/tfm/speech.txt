@@ -1,0 +1,83 @@
+Minutos 0–2: Qué es esto y por qué
+
+Buenas. El proyecto es un asistente sobre la NBA que responde preguntas usando fuentes reales: documentos oficiales como el reglamento y el Collective Bargaining Agreement, y también datos en vivo de la NBA API.
+¿Por qué? Porque si le preguntas a ChatGPT "¿qué dice el CBA sobre el salary cap?", te puede dar una respuesta que suene bien pero que se invente detalles o mezcle versiones. Y si le preguntas "¿quién ganó anoche?", directamente no lo sabe.
+La idea era construir un sistema que no alucine con normativa, que cite de dónde saca la información, y que además pueda consultar datos actualizados. Y que funcione en local, sin depender de APIs de pago ni de modelos en la nube.
+El enfoque técnico es RAG: Retrieval-Augmented Generation. Primero busco la información relevante, y luego el modelo genera la respuesta apoyándose en esos fragmentos. No le pido al LLM que lo sepa todo de memoria.
+
+📌 Si tienes pantalla: muestra la UI del chatbot con una pregunta ya respondida, para que se vea el resultado final antes de explicar cómo se llega ahí.
+
+⏱️ Minutos 2–5: Cómo empezó y cómo fue evolucionando
+
+El proyecto no empezó así. Empezó como algo muy simple: un script en terminal que hablaba con Ollama, un modelo local, y una base SQLite donde guardaba trozos de PDFs.
+La primera versión era un MVP para validar la idea: ¿puedo extraer texto de un PDF, trocearlo, buscar el fragmento más relevante y generar una respuesta útil? Sí, se podía. Pero era bastante limitado.
+A partir de ahí el proyecto fue creciendo por capas, y cada cambio resolvía un problema concreto:
+Primero, los embeddings. La calidad de la recuperación dependía mucho de cómo representabas cada fragmento. Pasamos de embeddings locales básicos a Gemini con fallback local. Eso mejoró bastante la capacidad del sistema para distinguir preguntas parecidas pero con intenciones diferentes.
+Segundo, el modelo generativo. Adoptamos Qwen como modelo principal. Es local, funciona bien para respuestas en lenguaje natural y es compatible con el planteamiento offline del proyecto.
+Tercero, la base vectorial. Cuando el sistema creció, SQLite se quedó corto para búsqueda vectorial. Migramos a Qdrant, que es un motor vectorial de verdad: indexado eficiente, persistencia, mejor estructura para consultas por similitud.
+Cuarto, Docker. Para que el proyecto sea reproducible. Que otra persona pueda levantar todo — Qdrant, la API, el frontend, Ollama — con un solo comando, sin tener que instalar nada a mano.
+Y quinto, la NBA API. Esto fue el salto de "buscador de PDFs" a "asistente híbrido". El sistema ya puede responder con datos en vivo: clasificación, partidos, estadísticas de jugadores, rosters...
+
+📌 Si tienes pantalla: puedes mostrar brevemente el historial de commits o el README con la estructura del proyecto.
+
+⏱️ Minutos 5–9: Cómo funciona hoy (la parte técnica)
+
+Vamos a la arquitectura actual. El sistema tiene tres piezas principales.
+Ingesta
+Los PDFs de la carpeta docs/ se procesan: se extrae el texto, se trocea en chunks respetando la estructura del documento — secciones, artículos, reglas — y se genera un embedding por fragmento. Todo se guarda en Qdrant con sus metadatos. La ingesta es incremental: si un documento no ha cambiado, no lo reprocesa.
+Esto parece simple pero tiene su miga. El chunking no es partir por cada 500 caracteres y ya. Hay que limpiar cabeceras repetidas, detectar límites de sección y añadir contexto — de qué documento viene, qué sección, qué páginas cubre. Eso luego ayuda mucho a la recuperación.
+Recuperación
+Cuando el usuario hace una pregunta, el sistema busca los fragmentos más relevantes. Y aquí no es solo similitud vectorial. Usa varias señales:
+
+Similitud semántica con el embedding de la pregunta.
+Búsqueda textual exacta con FTS5 en SQLite, fusionada con Reciprocal Rank Fusion. Esto ayuda con términos legales exactos como "Article VII" o "Rule No. 10" que un embedding puro puede no captar bien.
+Heurísticas de fuente: si la pregunta parece de reglamento, prioriza chunks de reglas; si parece de CBA, prioriza esos.
+Alias bilingües: la documentación está en inglés pero el usuario puede preguntar en español. El sistema expande la query con equivalencias.
+
+Todo esto pasa antes de que el LLM vea nada. La filosofía es: si la recuperación es buena, la respuesta será buena.
+Generación
+Con los fragmentos recuperados, el modelo genera la respuesta apoyándose en ese contexto. El prompt le dice que cite fuentes y que no invente. Hay varios perfiles — rápida, normal, precisa, técnica — que ajustan cuánto contexto se le da y qué tipo de instrucciones recibe.
+NBA API (la parte híbrida)
+Y luego está la capa de datos vivos. Cuando la pregunta no es documental — "¿clasificación actual?", "¿partidos de hoy de los Lakers?", "¿stats de LeBron?" — el sistema detecta la intención con una capa semántica, elige la función correcta de nba_api y devuelve datos estructurados.
+Lo importante aquí es que el LLM no elige endpoints libremente. Hay un planner que mapea intención a herramienta. Eso evita que el modelo improvise llamadas que no existen.
+Y si la pregunta mezcla las dos cosas — por ejemplo "¿qué dice el CBA sobre el salary cap y cómo va la clasificación?" — combina contexto documental con datos de la API.
+
+📌 Si tienes pantalla: haz una demo en vivo. Pregunta algo documental ("What is a traveling violation?"), algo de datos vivos ("clasificación NBA actual") y algo mixto. Es el momento más potente de la presentación.
+
+⏱️ Minutos 9–12: Evaluación
+
+Un sistema así no vale solo porque "parece que funciona". Hay que poder medirlo. El proyecto tiene tres niveles de evaluación.
+Evaluación de recuperación
+¿Trae los fragmentos correctos? Hay un script evaluate_retrieval.py que mide precisión en top-k, recall, calidad del ranking. Se puede comparar entre configuraciones: distintos embeddings, distintos chunk sizes, con o sin búsqueda híbrida.
+Evaluación de respuestas
+¿La respuesta es correcta y se apoya en fuentes? Con evaluate_answers.py se comprueba si la respuesta contiene los términos esperados, si cita páginas reales y si evita términos prohibidos — o sea, si no alucina.
+Evaluación del planner NBA
+¿Elige bien la herramienta cuando la pregunta es de datos vivos? Con evaluate_nba_planner.py se mide exactitud del intent detection, latencias y cobertura de intenciones. Genera una matriz de confusión entre lo esperado y lo detectado.
+Esto es importante para el TFM porque permite hacer comparaciones experimentales: Qwen vs Gemma, embeddings de Gemini vs locales, SQLite vs Qdrant, top-k 3 vs top-k 7... Y cada comparación tiene datos, no solo opiniones.
+
+📌 Si tienes pantalla: muestra brevemente la salida de uno de los scripts de evaluación o una tabla comparativa si la tienes preparada.
+
+⏱️ Minutos 12–14: Qué tiene de especial y hacia dónde puede crecer
+
+Lo que diferencia este proyecto de "un chat con PDFs" es que ya es una plataforma:
+
+Híbrida: documentos + datos vivos en el mismo flujo.
+Reproducible: Docker Compose levanta todo.
+Evaluable: tres niveles de evaluación con scripts incluidos.
+Offline-first: funciona en local sin APIs de pago.
+Y tiene hasta una estimación de impacto ambiental por consulta — Wh, CO₂, agua — comparado con un LLM grande en cloud. Eso no es un detalle menor para un TFM.
+
+¿Hacia dónde puede crecer?
+
+Más documentos: históricos, análisis, más temporadas.
+Mejor recuperación: re-ranking más sofisticado, ajuste de chunks por tipo de documento.
+Más herramientas NBA: play-by-play, comparaciones entre jugadores, proyecciones.
+Fine-tuning: si algún día se quiere ir más allá del RAG puro, el corpus ya está preparado.
+
+
+
+⏱️ Minutos 14–15: Cierre
+
+Para cerrar: empecé con un script en terminal que hablaba con un modelo local y unos PDFs en SQLite. Hoy es un sistema híbrido que usa Qwen como modelo generativo, Qdrant como base vectorial, Docker para reproducibilidad, y la NBA API para combinar respuestas documentales con datos en vivo. Todo evaluable y todo local.
+La idea final no es solo responder preguntas sobre la NBA. Es demostrar que se puede construir un asistente RAG serio, con fuentes reales, herramientas externas y una evaluación que justifique cada decisión técnica.
+Si tenéis preguntas, adelante.
