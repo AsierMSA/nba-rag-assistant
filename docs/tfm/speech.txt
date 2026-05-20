@@ -1,83 +1,61 @@
-Minutos 0–2: Qué es esto y por qué
+Minutos 0-2: Que es esto y por que
 
-Buenas. El proyecto es un asistente sobre la NBA que responde preguntas usando fuentes reales: documentos oficiales como el reglamento y el Collective Bargaining Agreement, y también datos en vivo de la NBA API.
-¿Por qué? Porque si le preguntas a ChatGPT "¿qué dice el CBA sobre el salary cap?", te puede dar una respuesta que suene bien pero que se invente detalles o mezcle versiones. Y si le preguntas "¿quién ganó anoche?", directamente no lo sabe.
-La idea era construir un sistema que no alucine con normativa, que cite de dónde saca la información, y que además pueda consultar datos actualizados. Y que funcione en local, sin depender de APIs de pago ni de modelos en la nube.
-El enfoque técnico es RAG: Retrieval-Augmented Generation. Primero busco la información relevante, y luego el modelo genera la respuesta apoyándose en esos fragmentos. No le pido al LLM que lo sepa todo de memoria.
+Buenas. El proyecto es un asistente sobre la NBA que responde usando fuentes reales. Usa documentos oficiales, como el reglamento y el Collective Bargaining Agreement, y tambien datos vivos de la NBA API cuando la pregunta va sobre partidos, clasificaciones, jugadores o plantillas.
 
-📌 Si tienes pantalla: muestra la UI del chatbot con una pregunta ya respondida, para que se vea el resultado final antes de explicar cómo se llega ahí.
+La idea nace porque un LLM generalista puede responder muy bien escrito, pero en normativa especifica puede inventar detalles o mezclar informacion. Y si la pregunta depende de datos actuales, como una clasificacion o una plantilla, directamente necesita una fuente externa.
 
-⏱️ Minutos 2–5: Cómo empezó y cómo fue evolucionando
+Por eso el enfoque es RAG, Retrieval-Augmented Generation. Dicho simple: antes de que el modelo escriba la respuesta, el sistema busca los fragmentos relevantes. Es como si primero abriese el reglamento por la pagina correcta y despues explicase la respuesta con sus palabras.
 
-El proyecto no empezó así. Empezó como algo muy simple: un script en terminal que hablaba con Ollama, un modelo local, y una base SQLite donde guardaba trozos de PDFs.
-La primera versión era un MVP para validar la idea: ¿puedo extraer texto de un PDF, trocearlo, buscar el fragmento más relevante y generar una respuesta útil? Sí, se podía. Pero era bastante limitado.
-A partir de ahí el proyecto fue creciendo por capas, y cada cambio resolvía un problema concreto:
-Primero, los embeddings. La calidad de la recuperación dependía mucho de cómo representabas cada fragmento. Pasamos de embeddings locales básicos a Gemini con fallback local. Eso mejoró bastante la capacidad del sistema para distinguir preguntas parecidas pero con intenciones diferentes.
-Segundo, el modelo generativo. Adoptamos Qwen como modelo principal. Es local, funciona bien para respuestas en lenguaje natural y es compatible con el planteamiento offline del proyecto.
-Tercero, la base vectorial. Cuando el sistema creció, SQLite se quedó corto para búsqueda vectorial. Migramos a Qdrant, que es un motor vectorial de verdad: indexado eficiente, persistencia, mejor estructura para consultas por similitud.
-Cuarto, Docker. Para que el proyecto sea reproducible. Que otra persona pueda levantar todo — Qdrant, la API, el frontend, Ollama — con un solo comando, sin tener que instalar nada a mano.
-Y quinto, la NBA API. Esto fue el salto de "buscador de PDFs" a "asistente híbrido". El sistema ya puede responder con datos en vivo: clasificación, partidos, estadísticas de jugadores, rosters...
+Minutos 2-5: Como ha evolucionado el proyecto
 
-📌 Si tienes pantalla: puedes mostrar brevemente el historial de commits o el README con la estructura del proyecto.
+El proyecto empezo como una prueba bastante sencilla: un modelo local con Ollama, PDFs de normativa y SQLite para guardar fragmentos. En esa fase queria validar la idea basica: extraer texto, dividirlo, buscar informacion relevante y generar una respuesta util.
 
-⏱️ Minutos 5–9: Cómo funciona hoy (la parte técnica)
+A partir de ahi fue creciendo por capas. Primero mejore la ingesta de documentos para conservar metadatos como pagina, documento y seccion. Esto es importante porque no basta con que el asistente responda bien: tambien tiene que poder justificar de donde sale la informacion.
 
-Vamos a la arquitectura actual. El sistema tiene tres piezas principales.
-Ingesta
-Los PDFs de la carpeta docs/ se procesan: se extrae el texto, se trocea en chunks respetando la estructura del documento — secciones, artículos, reglas — y se genera un embedding por fragmento. Todo se guarda en Qdrant con sus metadatos. La ingesta es incremental: si un documento no ha cambiado, no lo reprocesa.
-Esto parece simple pero tiene su miga. El chunking no es partir por cada 500 caracteres y ya. Hay que limpiar cabeceras repetidas, detectar límites de sección y añadir contexto — de qué documento viene, qué sección, qué páginas cubre. Eso luego ayuda mucho a la recuperación.
-Recuperación
-Cuando el usuario hace una pregunta, el sistema busca los fragmentos más relevantes. Y aquí no es solo similitud vectorial. Usa varias señales:
+Despues vino la mejora de embeddings. Los embeddings son la forma de convertir un texto en una representacion de su significado. Esto permite que una pregunta en espanol como "que son pasos" pueda encontrar un fragmento en ingles sobre "traveling violation", aunque las palabras no coincidan exactamente.
 
-Similitud semántica con el embedding de la pregunta.
-Búsqueda textual exacta con FTS5 en SQLite, fusionada con Reciprocal Rank Fusion. Esto ayuda con términos legales exactos como "Article VII" o "Rule No. 10" que un embedding puro puede no captar bien.
-Heurísticas de fuente: si la pregunta parece de reglamento, prioriza chunks de reglas; si parece de CBA, prioriza esos.
-Alias bilingües: la documentación está en inglés pero el usuario puede preguntar en español. El sistema expande la query con equivalencias.
+En esa parte he usado embeddings de Google/Gemini porque dan buena calidad semantica y funcionan bien en escenarios multilingues. Ademas, el sistema mantiene fallback local, asi que no queda totalmente bloqueado si no se usa Google.
 
-Todo esto pasa antes de que el LLM vea nada. La filosofía es: si la recuperación es buena, la respuesta será buena.
-Generación
-Con los fragmentos recuperados, el modelo genera la respuesta apoyándose en ese contexto. El prompt le dice que cite fuentes y que no invente. Hay varios perfiles — rápida, normal, precisa, técnica — que ajustan cuánto contexto se le da y qué tipo de instrucciones recibe.
-NBA API (la parte híbrida)
-Y luego está la capa de datos vivos. Cuando la pregunta no es documental — "¿clasificación actual?", "¿partidos de hoy de los Lakers?", "¿stats de LeBron?" — el sistema detecta la intención con una capa semántica, elige la función correcta de nba_api y devuelve datos estructurados.
-Lo importante aquí es que el LLM no elige endpoints libremente. Hay un planner que mapea intención a herramienta. Eso evita que el modelo improvise llamadas que no existen.
-Y si la pregunta mezcla las dos cosas — por ejemplo "¿qué dice el CBA sobre el salary cap y cómo va la clasificación?" — combina contexto documental con datos de la API.
+Tambien migre la parte vectorial a Qdrant. Qdrant es la base de datos que guarda esos vectores y permite buscar por similitud de significado. Tiene sentido aqui porque muchas preguntas no son busquedas literales: el usuario pregunta de una forma y el documento puede expresarlo de otra.
 
-📌 Si tienes pantalla: haz una demo en vivo. Pregunta algo documental ("What is a traveling violation?"), algo de datos vivos ("clasificación NBA actual") y algo mixto. Es el momento más potente de la presentación.
+Y por ultimo incorpore Docker, la interfaz web y la NBA API. Con eso el proyecto paso de ser un buscador de PDFs a un asistente hibrido: puede consultar normativa y tambien datos vivos.
 
-⏱️ Minutos 9–12: Evaluación
+Minutos 5-8: Por que modelos pequenos, Qdrant y embeddings de Google
 
-Un sistema así no vale solo porque "parece que funciona". Hay que poder medirlo. El proyecto tiene tres niveles de evaluación.
-Evaluación de recuperación
-¿Trae los fragmentos correctos? Hay un script evaluate_retrieval.py que mide precisión en top-k, recall, calidad del ranking. Se puede comparar entre configuraciones: distintos embeddings, distintos chunk sizes, con o sin búsqueda híbrida.
-Evaluación de respuestas
-¿La respuesta es correcta y se apoya en fuentes? Con evaluate_answers.py se comprueba si la respuesta contiene los términos esperados, si cita páginas reales y si evita términos prohibidos — o sea, si no alucina.
-Evaluación del planner NBA
-¿Elige bien la herramienta cuando la pregunta es de datos vivos? Con evaluate_nba_planner.py se mide exactitud del intent detection, latencias y cobertura de intenciones. Genera una matriz de confusión entre lo esperado y lo detectado.
-Esto es importante para el TFM porque permite hacer comparaciones experimentales: Qwen vs Gemma, embeddings de Gemini vs locales, SQLite vs Qdrant, top-k 3 vs top-k 7... Y cada comparación tiene datos, no solo opiniones.
+Una decision importante ha sido usar modelos locales pequenos, como Qwen o Gemma de unos pocos miles de millones de parametros. No los uso porque sean los modelos mas grandes, sino porque encajan con el objetivo: ejecutarlos en local, reducir dependencia externa, controlar costes y poder hacer pruebas reproducibles.
 
-📌 Si tienes pantalla: muestra brevemente la salida de uno de los scripts de evaluación o una tabla comparativa si la tienes preparada.
+Ademas, en este proyecto el modelo no tiene que saberse todo el reglamento de memoria. El sistema le proporciona el contexto recuperado y el modelo se encarga sobre todo de redactar una respuesta clara. Por eso un modelo pequeno puede tener sentido si la recuperacion es buena.
 
-⏱️ Minutos 12–14: Qué tiene de especial y hacia dónde puede crecer
+Los embeddings de Google los uso porque la calidad de la busqueda es fundamental. En un RAG, si recuperas mal, el modelo respondera peor aunque sea muy bueno. Y si recuperas bien, un modelo mas pequeno puede dar respuestas bastante utiles.
 
-Lo que diferencia este proyecto de "un chat con PDFs" es que ya es una plataforma:
+Qdrant entra porque necesito buscar por significado. Una base tradicional sirve muy bien para datos exactos, pero aqui quiero encontrar fragmentos relacionados aunque el usuario pregunte en otro idioma, con sinonimos o sin saber el nombre exacto del articulo.
 
-Híbrida: documentos + datos vivos en el mismo flujo.
-Reproducible: Docker Compose levanta todo.
-Evaluable: tres niveles de evaluación con scripts incluidos.
-Offline-first: funciona en local sin APIs de pago.
-Y tiene hasta una estimación de impacto ambiental por consulta — Wh, CO₂, agua — comparado con un LLM grande en cloud. Eso no es un detalle menor para un TFM.
+Minutos 8-11: Estado actual y capturas
 
-¿Hacia dónde puede crecer?
+Ahora mismo el sistema puede responder tres tipos de preguntas.
 
-Más documentos: históricos, análisis, más temporadas.
-Mejor recuperación: re-ranking más sofisticado, ajuste de chunks por tipo de documento.
-Más herramientas NBA: play-by-play, comparaciones entre jugadores, proyecciones.
-Fine-tuning: si algún día se quiere ir más allá del RAG puro, el corpus ya está preparado.
+Primero, preguntas documentales. Por ejemplo: "What is a traveling violation?" o "Que dice el CBA sobre el salary cap?". Ahi el sistema recupera fragmentos del reglamento o del CBA y genera una respuesta apoyada en esas fuentes.
 
+Segundo, preguntas de datos vivos. Por ejemplo: "Clasificacion actual de la Conferencia Oeste" o "Estadisticas de LeBron James esta temporada". En ese caso no tiene sentido buscar en PDFs, asi que el sistema usa la NBA API.
 
+Tercero, preguntas mixtas. Por ejemplo: "Como va la clasificacion de la Division Atlantico y que dice el CBA sobre el limite salarial?". Ahi se ve la parte mas interesante: combinar datos estructurados actuales con explicacion documental.
 
-⏱️ Minutos 14–15: Cierre
+Para la presentacion voy a llevar capturas o un video corto en vez de depender de una demo en vivo. Asi puedo mostrar el resultado sin arriesgarme a que Ollama, Qdrant o la API tarden justo durante la reunion.
 
-Para cerrar: empecé con un script en terminal que hablaba con un modelo local y unos PDFs en SQLite. Hoy es un sistema híbrido que usa Qwen como modelo generativo, Qdrant como base vectorial, Docker para reproducibilidad, y la NBA API para combinar respuestas documentales con datos en vivo. Todo evaluable y todo local.
-La idea final no es solo responder preguntas sobre la NBA. Es demostrar que se puede construir un asistente RAG serio, con fuentes reales, herramientas externas y una evaluación que justifique cada decisión técnica.
-Si tenéis preguntas, adelante.
+Minutos 11-13: Evaluacion y siguiente paso
+
+La parte que estoy cerrando ahora es la evaluacion para la memoria. No quiero que el TFM sea solo "he hecho una aplicacion", sino poder medir si realmente funciona y que decisiones mejoran el resultado.
+
+Estoy preparando un dataset de preguntas. La idea es incluir preguntas documentales, preguntas de datos vivos y preguntas mixtas. Para cada una puedo indicar que fuente deberia recuperar, que tipo de respuesta espero y como comprobar si la respuesta final esta bien apoyada.
+
+Con ese dataset puedo medir varias cosas: si recupera los fragmentos correctos, si decide bien entre documento y API, si la respuesta es fiel a las fuentes y si hay diferencias al cambiar embeddings, modelo o parametros de recuperacion.
+
+Esto me va a servir luego para la memoria: justificar con metricas por que tiene sentido usar Qdrant, por que los embeddings de Google mejoran la busqueda o hasta que punto un modelo local pequeno es suficiente.
+
+Minutos 13-15: Cierre
+
+Para cerrar, resumiria el avance asi: empece con un prototipo local muy sencillo sobre PDFs y SQLite, y ahora tengo un asistente NBA hibrido que combina RAG documental, Qdrant, embeddings de Google con fallback local, modelos pequenos ejecutados en local, Docker y consultas a la NBA API.
+
+Lo que queda ahora no es tanto anadir muchas mas funcionalidades, sino documentar bien todo en la memoria, preparar el dataset de preguntas, ejecutar metricas y presentar los resultados de forma ordenada.
+
+La idea final del TFM es demostrar que se puede construir un asistente especializado que no responda solo de memoria, sino apoyandose en fuentes reales, datos actualizados y una evaluacion que permita justificar las decisiones tecnicas.

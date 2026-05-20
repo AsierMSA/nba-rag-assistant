@@ -1,375 +1,281 @@
-# Explicacion para presentar el TFM en 15 minutos
+# Guion natural para presentar avances del TFM en 15 minutos
 
-Este documento esta pensado como guion oral para una presentacion tecnica corta.
-La idea no es leerlo literalmente, sino usarlo para contar la historia del
-proyecto de forma clara: como empezo, que decisiones tecnicas se fueron tomando,
-como funciona ahora, que falta por mejorar y como se puede evaluar.
+Este documento esta pensado para una reunion breve con el tutor y para una
+presentacion pequena tipo PowerPoint. La idea no es explicar codigo ni entrar en
+archivos concretos, sino contar bien que se ha construido, por que se han tomado
+ciertas decisiones y que falta por cerrar en la memoria.
 
-## 1. Resumen en una frase
+## Idea principal
 
-El proyecto es un asistente RAG sobre normativa y datos de la NBA que combina
-documentos oficiales, embeddings, un modelo generativo local y, ademas, consultas
-vivas a la NBA API cuando la pregunta lo requiere.
+El proyecto es un asistente sobre la NBA que intenta responder con fuentes
+reales. Por un lado usa documentos oficiales, como reglamento y CBA, y por otro
+puede consultar datos vivos de la NBA API cuando la pregunta es sobre partidos,
+clasificaciones, jugadores o plantillas.
 
-## 2. Como empezamos
+La diferencia frente a preguntarle directamente a un LLM generalista es que aqui
+no se espera que el modelo "se lo sepa todo". El sistema primero busca la
+informacion adecuada y despues el modelo redacta la respuesta apoyandose en esa
+informacion.
 
-La primera version del proyecto era bastante simple: queriamos un sistema local
-que pudiese responder preguntas sobre la NBA sin depender de internet ni de un
-chatbot generalista que inventara respuestas.
+Dicho de forma sencilla:
 
-En esa fase inicial trabajamos con:
+> No es un chatbot que responde solo de memoria, sino un asistente que primero
+> consulta sus fuentes y luego contesta.
 
-- LLMs locales mediante Ollama.
-- SQLite como almacenamiento sencillo para fragmentos y metadatos.
-- PDFs normativos de la NBA como fuente principal.
-- Un flujo basico de ingesta y consulta.
+## Como explicaria RAG sin ponerme demasiado tecnico
 
-En ese momento el objetivo era validar la idea, no construir aun una solucion
-perfecta. Lo importante era demostrar que podiamos extraer texto, dividirlo en
-fragmentos, recuperar contexto relevante y generar una respuesta util.
+RAG significa Retrieval-Augmented Generation. Traducido a lenguaje normal: antes
+de pedirle al modelo que escriba una respuesta, el sistema le busca los trozos de
+documentacion que parecen relevantes.
 
-## 3. Cronologia real del proyecto
+Es parecido a cuando una persona tiene que contestar una pregunta sobre normativa:
+primero abre el reglamento, encuentra la pagina adecuada y luego explica la
+respuesta con sus palabras. El LLM hace la parte de redaccion, pero la base de la
+respuesta viene de documentos recuperados previamente.
 
-Mirando el historial del README, la evolucion se ve bastante clara:
+Esto tiene sentido en este TFM porque la NBA tiene mucha informacion normativa y
+estadistica. Si se usa un modelo generativo sin fuentes, puede sonar convincente
+pero equivocarse. Con RAG se reduce ese riesgo porque la respuesta se apoya en
+fragmentos concretos.
 
-### 3.1. Arranque inicial
+## Por que he usado modelos pequenos, tipo 3B o 4B
 
-Al principio solo habia scripts para hablar con Ollama desde terminal. Era una
-prueba de concepto muy pequeña para verificar que un modelo local podia servir
-como base del TFM.
+Una decision importante ha sido trabajar con modelos locales relativamente
+pequenos, como Qwen o Gemma en tamanos de pocos miles de millones de parametros.
 
-### 3.2. Primer MVP RAG
+La razon no es que sean los modelos mas potentes del mundo, sino que encajan con
+el objetivo del proyecto:
 
-Despues se anadio el primer flujo documental: carpetas `docs/`, scripts de
-ingesta y consulta, y SQLite como almacenamiento local. En esa fase el proyecto
-ya podia responder preguntas sobre PDFs de normativa NBA, pero todavia era un
-MVP bastante simple.
+- se pueden ejecutar en local con recursos razonables;
+- no dependen de una API de pago para cada respuesta;
+- permiten hacer demos y pruebas de forma reproducible;
+- reducen coste, latencia y dependencia externa;
+- son suficientes si la recuperacion documental es buena.
 
-### 3.3. Mejora de la ingesta y la consulta
+La clave es que el modelo no tiene que memorizar todo el reglamento ni todo el
+CBA. Su papel principal es leer el contexto que el sistema le proporciona y
+redactar una respuesta clara. Por eso tiene sentido usar un LLM pequeno: el peso
+del conocimiento no esta solo en el modelo, sino en la recuperacion de fuentes.
 
-Mas adelante se reforzo la parte documental con una ingesta incremental mas
-controlada, opciones como `--dry-run`, `--force`, `--reset`, control del
-chunking y mejoras en `ask_docs.py` para inspeccionar solo el contexto
-recuperado.
+Una frase natural para decirlo:
 
-Este paso fue importante porque el proyecto dejo de ser solo una prueba para
-convertirse en una pipeline que ya se podia repetir y depurar.
+> He preferido un modelo local mas pequeno porque el objetivo no era tener el
+> modelo mas grande, sino demostrar que con buena recuperacion se puede obtener
+> una respuesta util, trazable y ejecutable en mi propio entorno.
 
-### 3.4. Cambio de embeddings
+## Por que he usado embeddings de Google
 
-Despues llegaron los cambios de embeddings. Primero se incorporaron opciones
-locales, y luego Gemini con una estrategia de fallback. Eso mejoro bastante la
-calidad de la recuperacion, porque el sistema empezo a distinguir mejor entre
-preguntas parecidas pero no identicas.
+Los embeddings son la forma en la que el sistema convierte texto en una
+representacion numerica de su significado. No guardamos solo palabras: intentamos
+guardar una especie de "huella semantica" de cada fragmento.
 
-### 3.5. Integracion de Qdrant
+Esto sirve para que, si pregunto en espanol "que es hacer pasos", el sistema
+pueda encontrar un fragmento en ingles que habla de "traveling violation", aunque
+las palabras no coincidan exactamente.
 
-Cuando el volumen y la ambicion del proyecto crecieron, pasamos a Qdrant como
-back-end vectorial. Ese fue el punto en el que la arquitectura dejo de depender
-solo de SQLite para la recuperacion principal.
+He usado embeddings de Google/Gemini porque ofrecen buena calidad semantica,
+funcionan bien en escenarios multilingues y ayudan a mejorar la recuperacion
+frente a embeddings locales mas basicos. Ademas, el proyecto mantiene fallback
+local, de forma que si no se puede usar Google, el sistema puede seguir
+funcionando con modelos locales de embeddings.
 
-### 3.6. Añadir consultas vivas con nba_api
+La idea a transmitir no es "uso Google porque si", sino:
 
-Despues se incorporo la NBA API para que el sistema pudiese responder tambien
-con datos estructurados y actuales. Eso dio al proyecto una segunda capa: ya no
-solo consultaba documentos, tambien podia usar funciones predefinidas.
+> En un RAG la calidad de la respuesta empieza antes del LLM: empieza en si el
+> sistema encuentra o no el fragmento correcto. Por eso elegi embeddings de mayor
+> calidad para mejorar la busqueda semantica.
 
-### 3.7. Empaquetado y experiencia de uso
+## Que hace Qdrant y por que tiene sentido una base vectorial
 
-Mas tarde llegaron Docker, Docker Compose, la UI web tipo chatbot y finalmente
-la API FastAPI. Con eso el proyecto gano reproducibilidad, mejor demo y un flujo
-de uso mucho mas cercano a un producto real.
+Qdrant es la base de datos vectorial. Su trabajo es guardar esos embeddings y
+permitir buscar por similitud semantica.
 
-## 4. La evolucion del proyecto
+Una base de datos tradicional es muy buena si preguntas por coincidencias
+exactas: una palabra, un identificador, un registro concreto. Pero en este
+proyecto muchas preguntas no tienen la misma forma que el texto original:
 
-El proyecto fue evolucionando por capas, y cada cambio soluciono una limitacion
-concreta.
+- el usuario puede preguntar en espanol y los documentos estan en ingles;
+- puede usar sinonimos o expresiones coloquiales;
+- puede preguntar por un concepto sin conocer el nombre exacto del articulo;
+- puede mezclar normativa, estadisticas y contexto NBA.
 
-### 3.1. Primer paso: LLMs locales y SQLite
+Por eso tiene sentido una base vectorial: permite buscar por cercania de
+significado, no solo por coincidencia literal de palabras.
 
-Empezamos con una arquitectura muy sencilla: un modelo local que respondia a
-preguntas y una base SQLite para guardar la informacion de los documentos.
+SQLite sigue teniendo utilidad para almacenamiento simple y busqueda textual,
+pero Qdrant encaja mejor como motor principal de recuperacion semantica cuando
+el proyecto empieza a parecerse a un RAG real.
 
-Esto tenia una ventaja clara: era facil de montar, facil de entender y muy util
-para prototipar. Pero tambien tenia limitaciones:
+Una forma clara de explicarlo:
 
-- La recuperacion era todavia bastante basica.
-- SQLite servia para empezar, pero no era la mejor opcion si queriamos escalar
-  o separar claramente el indice vectorial del resto de datos.
-- La experimentacion era poco reproducible si cambiabamos parametros sin control.
+> Qdrant funciona como el indice semantico del proyecto. No guarda solo texto:
+> guarda representaciones del significado para encontrar documentos relacionados
+> aunque la pregunta este formulada de otra manera.
 
-### 3.2. Segundo paso: mejora de embeddings
+## Evolucion del proyecto
 
-Despues mejoramos la parte de embeddings, porque entendimos que la calidad del
-sistema dependia mucho de como representabamos semantica y contexto.
+El proyecto ha ido creciendo por capas.
 
-En un RAG, no basta con partir el texto y guardarlo: hay que convertir cada
-fragmento en una representacion que permita buscar por significado, no solo por
-palabras literales. Esa fue la base de todo el salto posterior hacia mejores
-embeddings y una recuperacion mas fiable.
+Primero empezo como una prueba muy sencilla: un modelo local con Ollama, PDFs de
+normativa y una base SQLite para guardar fragmentos. El objetivo en esa fase era
+validar si la idea funcionaba: extraer texto, dividirlo, buscar contexto y
+generar una respuesta.
 
-Esa fase fue importante porque nos enseño que el rendimiento del sistema no lo
-da solo el LLM; tambien depende mucho de la recuperacion.
+Despues se mejoro la ingesta documental. Ya no se trataba solo de partir PDFs,
+sino de conservar metadatos utiles: documento de origen, paginas, secciones y
+tipo de fuente. Esto es importante porque en una respuesta no basta con sonar
+bien; tambien hay que poder justificar de donde sale la informacion.
 
-### 3.3. Tercer paso: cambio a Qwen como modelo generativo
+Luego llegaron los embeddings y la migracion hacia Qdrant. Esta parte fue clave
+porque el proyecto paso de ser un prototipo simple a un sistema con recuperacion
+semantica mas seria.
 
-Mas adelante adoptamos Qwen como modelo generativo principal.
+Mas adelante se incorporo la NBA API. Con eso el asistente dejo de ser solo un
+"chat con PDFs" y se convirtio en un sistema hibrido: puede responder sobre
+documentos oficiales y tambien sobre datos actuales.
 
-Esto fue un cambio importante porque nos permitio trabajar con un modelo local
-robusto, adecuado para respuestas en lenguaje natural y compatible con el
-planteamiento offline del proyecto.
+Finalmente se trabajo la experiencia de uso: Docker para reproducibilidad, una
+interfaz web tipo chatbot y perfiles de respuesta para poder demostrar el
+proyecto de forma mas limpia.
 
-La idea no era solo cambiar un modelo por otro, sino buscar una configuracion
-mas estable para el flujo completo: mejor respuesta, menos dependencia externa y
-una base mas seria para evaluar resultados.
+## Que ensenaria en la presentacion
 
-### 3.4. Cuarto paso: migracion de SQLite a Qdrant
+Para una reunion con el tutor no hace falta una demo en vivo larga. Es mejor
+llevar capturas claras o un video corto para no depender de que el ordenador este
+ejecutando Ollama, Qdrant y la interfaz sin retrasos.
 
-Cuando el sistema empezo a crecer, SQLite se quedo corto para la parte vectorial.
-Por eso migramos a Qdrant como backend vectorial.
+Propuesta de diapositivas:
 
-Qdrant aporta varias ventajas:
+1. Portada: titulo del proyecto y objetivo en una frase.
+2. Problema: los LLMs pueden alucinar en normativa y no tienen datos actuales.
+3. Solucion: RAG local + documentos oficiales + NBA API.
+4. Explicacion simple de RAG, embeddings y Qdrant.
+5. Evolucion: SQLite, mejores embeddings, Qdrant, Docker, UI y NBA API.
+6. Captura 1: pregunta documental sobre reglamento, por ejemplo traveling.
+7. Captura 2: pregunta sobre datos vivos, por ejemplo clasificacion o jugador.
+8. Captura 3: pregunta mixta, combinando normativa y datos actuales.
+9. Evaluacion actual y siguiente paso: dataset de preguntas y metricas.
+10. Cierre: que ya funciona, que falta documentar y que valor aporta el TFM.
 
-- Indexado vectorial mas adecuado para RAG.
-- Mejor estructura para consultas por similitud.
-- Persistencia y separacion clara entre datos y embeddings.
-- Mejor base para experimentar con recuperacion semantica.
+## Preguntas buenas para capturas
 
-Este cambio marca el paso de un prototipo muy sencillo a una arquitectura mas
-realista y mas cercana a un sistema que podria mantenerse en el tiempo.
+Documental:
 
-### 3.5. Quinto paso: Docker
+- "What is a traveling violation?"
+- "Que dice el reglamento sobre una infraccion por pasos?"
+- "Que limitaciones impone el CBA sobre el salary cap y el second apron?"
 
-Tambien dockerizamos el proyecto.
+Datos vivos:
 
-Docker se usa para que el sistema sea reproducible: que otra persona pueda
-levantarlo sin tener que reconstruir manualmente todo el entorno, las versiones
-de dependencias o los servicios auxiliares.
+- "Clasificacion actual de la Conferencia Oeste"
+- "Estadisticas de LeBron James esta temporada"
+- "Plantilla actual de los Lakers"
 
-En la practica, Docker sirve para:
+Mixta:
 
-- Unificar el entorno de ejecucion.
-- Evitar problemas de dependencias locales.
-- Levantar facilmente la API, el frontend, Qdrant y los servicios asociados.
-- Poder demostrar el proyecto de forma consistente en cualquier equipo.
+- "Como va la clasificacion de la Division Atlantico y que dice el CBA sobre el
+  limite salarial?"
+- "Que dice el reglamento sobre una falta tecnica y que partidos juegan hoy?"
 
-En un TFM esto es importante porque no basta con que el codigo funcione en tu
-ordenador; tiene que poder presentarse, repetirse y justificarse.
+Con estas capturas se puede mostrar que el sistema no solo contesta, sino que
+distingue entre preguntas de documento, preguntas de datos vivos y preguntas que
+mezclan ambas cosas.
 
-### 3.6. Sexto paso: uso de la NBA API
-
-Ademas de los documentos, el sistema ya es capaz de consultar la NBA API.
-
-Esto cambia el proyecto porque deja de ser solo un buscador sobre PDFs y pasa a
-ser un sistema hibrido:
-
-- Parte documental: consulta normativa, reglamentos y documentos cargados.
-- Parte funcional: consulta datos vivos a traves de funciones predefinidas.
-
-La idea es que el LLM no tenga que inventar una llamada a la API. En su lugar,
-el sistema detecta la intencion de la pregunta, decide si necesita una funcion
-especifica y mezcla la respuesta del modelo con resultados estructurados.
-
-Eso permite preguntas del tipo:
-
-- "Quien gano el ultimo partido de tal equipo?"
-- "Como va la estadistica de tal jugador?"
-- "Que dice la normativa sobre tal caso?"
-
-Con esto, el sistema ya no responde solo con documentos, sino con una mezcla de
-razonamiento linguistico y herramientas concretas.
-
-## 5. Como funciona actualmente
-
-Hoy el sistema puede explicarse como una tuberia con varias piezas conectadas.
-
-### 5.1. Ingesta de documentos
-
-Primero se leen los PDFs de la carpeta de documentacion.
-Despues se extrae el texto, se divide en chunks y se genera un embedding para
-cada fragmento.
-
-Esos fragmentos se guardan junto con su metadato y su representacion vectorial.
-La ingesta es incremental, asi que no hace falta recalcular todo si los
-documentos no han cambiado.
-
-### 5.2. Recuperacion de contexto
-
-Cuando el usuario hace una pregunta, el sistema busca primero los fragmentos mas
-relevantes.
-
-La recuperacion no depende solo de coincidencia literal. Combina varias señales:
-
-- Similitud semantica.
-- Coincidencias de palabras clave.
-- Heuristicas sobre si la pregunta pertenece mas a reglamento o a CBA.
-- Alias terminologicos entre espanol e ingles.
-- Busqueda de definiciones cuando la pregunta pide una explicacion de un concepto.
-
-Eso es importante porque la documentacion oficial esta en ingles, pero el usuario
-puede preguntar en espanol.
-
-### 5.3. Generacion de respuesta
-
-Una vez recuperado el contexto, el modelo generativo responde usando esos
-fragmentos.
-
-El sistema intenta que la respuesta sea apoyada en fuentes y no en suposiciones.
-La filosofia es simple: primero recuperar bien, luego generar mejor.
-
-### 5.4. Uso de herramientas para nba_api
-
-Cuando la pregunta no es documental, el sistema puede activar funciones
-predefinidas conectadas con nba_api.
-
-Ese enfoque es importante porque evita pedirle al LLM que improvise datos que
-deberian salir de una fuente estructurada. En la practica, el sistema mezcla:
-
-- razonamiento del modelo,
-- recuperacion documental,
-- y llamadas a funciones concretas.
-
-## 6. Que tiene de especial la version actual
-
-La version actual no es solo un prototipo que responde preguntas. Ya tiene una
-base tecnica bastante mas solida.
-
-Lo mas importante es que ahora el proyecto:
-
-- usa una arquitectura hibrida entre RAG y herramientas externas,
-- esta preparado para consultar documentos y datos vivos,
-- separa mejor almacenamiento, recuperacion y generacion,
-- es reproducible con Docker,
-- y puede evaluarse de forma mas seria.
-
-En otras palabras, ya no es solo "un chat con PDFs", sino una plataforma para
-experimentar con consulta documental y consulta estructurada de datos NBA.
-
-## 7. Potencial del sistema
-
-El potencial del proyecto esta en que puede crecer en varias direcciones sin
-romper la base actual.
-
-### 7.1. Mejoras en el dominio documental
-
-Se puede ampliar el corpus con mas documentos NBA, historicos o de analisis.
-Tambien se pueden mejorar los chunkings, los rankings y la deteccion de fuente
-preferente.
-
-### 7.2. Mejoras en consultas vivas
-
-La integracion con nba_api permite dar respuestas mas utiles y actuales.
-Eso abre la puerta a crear asistentes que no solo expliquen reglas, sino que
-tambien consulten estadisticas, partidos y contexto de competiciones.
-
-### 7.3. Mejoras en experiencia de uso
-
-La interfaz web tipo chatbot hace que el sistema sea mas demostrable y mas
-facil de usar en una defensa o demo.
-
-### 7.4. Mejoras en calidad de respuesta
-
-Todavia se puede refinar la calidad del modelo, la estrategia de recuperacion y
-la combinacion entre documentos y herramientas.
-
-## 8. Evaluacion
-
-Una parte importante del TFM no es solo construir el sistema, sino poder
-evaluarlo.
-
-La evaluacion que tiene sentido aqui deberia mirar varias capas:
-
-### 8.1. Evaluacion de recuperacion
-
-Comprobar si el sistema trae los fragmentos correctos antes de generar la
-respuesta.
-
-Aqui se pueden medir cosas como:
-
-- precision en top-k,
-- recall de fragmentos relevantes,
-- calidad del ranking,
-- efecto del chunk size,
-- efecto del overlap,
-- diferencia entre embeddings.
-
-### 8.2. Evaluacion de generacion
-
-Una vez que el contexto es correcto, se puede evaluar si la respuesta:
-
-- esta bien explicada,
-- se apoya en las fuentes,
-- evita alucinaciones,
-- y responde de forma util.
-
-### 8.3. Evaluacion de la parte hibrida
-
-En las consultas con nba_api, la evaluacion debe comprobar si el sistema elige
-bien entre:
-
-- responder con documentos,
-- responder con funciones,
-- o combinar ambas cosas.
-
-### 8.4. Evaluacion comparativa
-
-Tambien tiene mucho sentido comparar configuraciones:
-
-- distintos modelos generativos,
-- distintos embeddings,
-- distintos valores de top-k,
-- distintos chunks,
-- SQLite frente a Qdrant,
-- consultas solo documentales frente a consultas hibridas.
-
-Eso da una parte experimental mucho mas fuerte para el TFM.
-
-## 9. Como contarlo en una presentacion de 15 minutos
-
-Una forma natural de explicarlo seria esta:
+## Guion de 15 minutos
 
 ### Minutos 0-2: problema y objetivo
 
-Explicar que queriamos un asistente sobre la NBA que no dependiera solo de
-memoria generativa, sino de fuentes reales y consultas de datos.
+Empezaria diciendo que el proyecto nace de un problema concreto: los modelos
+generativos responden muy bien en lenguaje natural, pero en temas especificos
+como normativa NBA pueden inventar detalles o mezclar informacion. Ademas, no
+siempre tienen datos actualizados.
 
-### Minutos 2-5: primeros pasos
+El objetivo ha sido construir un asistente que consulte fuentes reales antes de
+responder: documentos oficiales para normativa y NBA API para datos vivos.
 
-Contar que empezamos con LLMs locales y SQLite, con un MVP sencillo para validar
-la idea.
+### Minutos 2-5: que es RAG y por que encaja
 
-### Minutos 5-8: evolucion tecnica
+Aqui explicaria RAG con una analogia sencilla: el sistema primero busca las
+paginas relevantes y luego redacta. Esto permite que el LLM no dependa solo de
+su memoria interna.
 
-Explicar el cambio de embeddings, el uso de Qwen, la migracion a Qdrant y por
-que Docker fue necesario para reproducibilidad.
+Tambien introduciria embeddings y Qdrant sin profundizar demasiado:
 
-### Minutos 8-11: sistema actual
+- embeddings: convierten texto en significado buscable;
+- Qdrant: guarda esos significados y permite encontrar fragmentos parecidos;
+- esto es util porque el usuario puede preguntar en espanol sobre documentos en
+  ingles o usar palabras distintas a las del reglamento.
 
-Detallar como funciona ahora la parte RAG y como se integra nba_api con
-funciones predefinidas.
+### Minutos 5-8: decisiones tecnicas principales
 
-### Minutos 11-13: evaluacion
+Explicaria cuatro decisiones:
 
-Hablar de como se puede medir recuperacion, calidad de respuesta y comparacion
-entre configuraciones.
+- Modelos locales pequenos: suficientes para redactar si el contexto recuperado
+  es bueno, y ademas son reproducibles, baratos y ejecutables en local.
+- Embeddings de Google: mejoran la recuperacion semantica y multilingue, con
+  fallback local para no dejar el sistema bloqueado.
+- Qdrant: tiene sentido porque el nucleo del proyecto es buscar por significado.
+- Docker: permite levantar el sistema de forma consistente para pruebas y demo.
 
-### Minutos 13-15: potencial y cierre
+La idea es no entrar en funciones ni archivos, sino explicar la razon de cada
+pieza.
 
-Cerrar con lo que ya funciona, lo que falta y por que el proyecto tiene recorrido
-como asistente hibrido de documentos y datos.
+### Minutos 8-11: estado actual del sistema
 
-## 10. Frase corta para defensa
+Aqui mostraria capturas.
 
-Si necesitas resumirlo en una frase, puedes decir algo como esto:
+Primero una pregunta documental, para ensenar que recupera informacion del
+reglamento o del CBA. Despues una pregunta de datos vivos, para ensenar la NBA
+API. Y por ultimo una pregunta mixta, para mostrar que el sistema puede combinar
+ambas fuentes.
 
-> Empecé con un prototipo RAG sencillo sobre SQLite y documentos NBA, y el
-> proyecto ha ido evolucionando hacia un sistema hibrido mas robusto: usa
-> Qwen como modelo generativo, Qdrant como base vectorial, Docker para hacerlo
-> reproducible, y nba_api para combinar respuestas documentales con consultas
-> vivas a funciones predefinidas.
+El mensaje importante es:
 
-## 11. Frase de cierre
+> El proyecto ya no es solo un buscador de PDFs: es un asistente hibrido que
+> decide cuando usar documentos y cuando usar datos estructurados.
 
-La idea final del proyecto no es solo responder preguntas, sino construir un
-asistente NBA que mezcle conocimiento documental, datos actualizados y una
-evaluacion que permita justificar tecnicamente cada mejora.
+### Minutos 11-13: evaluacion y metricas
+
+Ahora mismo la parte importante que falta cerrar es documentar bien la evaluacion
+en la memoria.
+
+Estoy creando un dataset de preguntas para medir el sistema de forma mas seria:
+preguntas documentales, preguntas de datos vivos y preguntas mixtas. Para cada
+pregunta se puede guardar que fuente deberia recuperar, que tipo de respuesta se
+espera y si la respuesta final cita o usa correctamente la informacion.
+
+Las metricas que tienen sentido son:
+
+- si recupera los fragmentos correctos;
+- si elige bien entre documento, API o respuesta mixta;
+- si la respuesta es fiel a las fuentes;
+- si mejora al cambiar embeddings, modelo, top-k o estrategia de recuperacion.
+
+Esto permite que el TFM no sea solo "he construido una app", sino "he construido
+un sistema y puedo evaluar que decisiones lo mejoran".
+
+### Minutos 13-15: cierre
+
+Cerraria con una frase de resumen:
+
+> Empece con un prototipo local muy sencillo sobre PDFs y SQLite, y ahora tengo
+> un asistente NBA hibrido que combina RAG documental, Qdrant, embeddings de
+> Google con fallback local, modelos pequenos ejecutados en local, Docker y
+> consultas a la NBA API.
+
+Y despues anadiria lo que falta:
+
+> El siguiente paso no es tanto meter mas funcionalidades, sino cerrar la memoria:
+> explicar bien las decisiones, preparar el dataset de preguntas, ejecutar las
+> metricas y presentar los resultados de forma ordenada.
+
+## Cierre natural para decir al tutor
+
+Una forma natural de cerrar la reunion podria ser:
+
+> Ahora mismo el proyecto ya tiene una base funcional bastante completa. Lo que
+> quiero hacer en esta fase es ordenar la explicacion para la memoria y reforzar
+> la evaluacion con un dataset de preguntas. Asi puedo justificar no solo que el
+> asistente funciona, sino por que las decisiones que he tomado, como Qdrant,
+> embeddings de Google o modelos locales pequenos, tienen sentido dentro del
+> problema.
