@@ -18,6 +18,11 @@ const rerankInput = document.querySelector("#rerankInput");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
 
+// New layout selectors
+const sidebarToggle = document.querySelector("#sidebarToggle");
+const appShell = document.querySelector("#appShell");
+const welcomeContainer = document.querySelector("#welcomeContainer");
+
 // Cumulative water savings for this session (in ml)
 let totalWaterSavedMl = 0;
 
@@ -40,7 +45,7 @@ let PROFILE_PRESETS = {
     numCtx: 2048,
     temperature: 0.08,
     rerank: false,
-    hint: "Equilibrio entre precision, fuentes y latencia.",
+    hint: "Equilibrio entre precisión, fuentes y latencia.",
   },
   precise: {
     model: "gemma3:4b",
@@ -50,7 +55,7 @@ let PROFILE_PRESETS = {
     numCtx: 3072,
     temperature: 0.05,
     rerank: false,
-    hint: "Mas contexto para comparaciones o preguntas legales.",
+    hint: "Más contexto para comparaciones o preguntas legales.",
   },
   expert: {
     model: "gemma3:4b",
@@ -70,10 +75,10 @@ function activeProfile() {
 
 function syncProfiles(profiles = {}) {
   const labels = {
-    fast: "Rapida",
+    fast: "Rápida",
     normal: "Normal",
     precise: "Precisa",
-    expert: "Tecnica",
+    expert: "Técnica",
   };
   for (const [key, value] of Object.entries(profiles)) {
     PROFILE_PRESETS[key] = {
@@ -128,17 +133,89 @@ function initialTheme() {
   return "light";
 }
 
+/* ── Sidebar Layout Control ────────────────────────────── */
+function applySidebarState(isCollapsed) {
+  if (isCollapsed) {
+    appShell.classList.add("sidebar-collapsed");
+    appShell.classList.remove("sidebar-active");
+  } else {
+    appShell.classList.remove("sidebar-collapsed");
+    if (window.innerWidth <= 768) {
+      appShell.classList.add("sidebar-active");
+    }
+  }
+}
+
+function toggleSidebar() {
+  const isCollapsed = !appShell.classList.contains("sidebar-collapsed");
+  localStorage.setItem("rag-sidebar-collapsed", String(isCollapsed));
+  applySidebarState(isCollapsed);
+}
+
+function initialSidebarState() {
+  if (window.innerWidth <= 768) return true; // always collapsed initially on mobile
+  const saved = localStorage.getItem("rag-sidebar-collapsed");
+  return saved === "true";
+}
+
+/* ── Welcome Screen State ───────────────────────────────── */
+function checkChatState() {
+  const hasMessages = chatLog.children.length > 0;
+  if (hasMessages) {
+    if (welcomeContainer) welcomeContainer.style.display = "none";
+  } else {
+    if (welcomeContainer) welcomeContainer.style.display = "flex";
+  }
+}
+
+/* ── Composer Auto Grow ─────────────────────────────────── */
+function resizeTextarea() {
+  questionInput.style.height = "auto";
+  const scrollHeight = questionInput.scrollHeight;
+  const nextHeight = Math.min(scrollHeight, 180);
+  questionInput.style.height = `${nextHeight}px`;
+}
+
+function resetTextarea() {
+  questionInput.value = "";
+  questionInput.style.height = "";
+}
+
+/* ── Chat Messages Rendering ────────────────────────────── */
 function addMessage(role, text = "") {
+  // Hide welcome screen immediately when adding a message
+  if (welcomeContainer) {
+    welcomeContainer.style.display = "none";
+  }
+
   const article = document.createElement("article");
   article.className = `message ${role}`;
+
+  // Assistant Avatar
+  if (role === "assistant") {
+    const avatar = document.createElement("div");
+    avatar.className = "message-avatar";
+    const img = document.createElement("img");
+    img.src = "/static/nba-logo-on-transparent-background-free-vector.jpg";
+    img.alt = "NBA";
+    avatar.appendChild(img);
+    article.appendChild(avatar);
+  }
+
+  const contentWrap = document.createElement("div");
+  contentWrap.className = "message-content";
+
   const body = document.createElement("div");
   body.className = "message-body markdown-body";
-  if (role === "assistant" && typeof marked !== "undefined") {
+  if (role === "assistant" && typeof marked !== "undefined" && text) {
     body.innerHTML = marked.parse(text);
   } else {
     body.textContent = text;
   }
-  article.appendChild(body);
+
+  contentWrap.appendChild(body);
+  article.appendChild(contentWrap);
+  
   chatLog.appendChild(article);
   chatLog.scrollTop = chatLog.scrollHeight;
   body.messageArticle = article;
@@ -146,18 +223,38 @@ function addMessage(role, text = "") {
 }
 
 function setThinking(body, text = "Pensando") {
-  body.textContent = text;
   body.classList.add("thinking");
+  body.replaceChildren();
+
+  // Shimmer effect container
+  const loader = document.createElement("div");
+  loader.className = "shimmer-loader";
+  for (let i = 0; i < 3; i++) {
+    const line = document.createElement("div");
+    line.className = "shimmer-line";
+    loader.appendChild(line);
+  }
+  
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (contentWrap) {
+    contentWrap.appendChild(loader);
+  }
 }
 
 function clearThinking(body) {
   body.classList.remove("thinking");
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (contentWrap) {
+    const loader = contentWrap.querySelector(".shimmer-loader");
+    if (loader) {
+      loader.remove();
+    }
+  }
 }
 
 function setBusy(isBusy) {
   sendButton.disabled = isBusy;
   questionInput.disabled = isBusy;
-  sendButton.querySelector("span:last-child").textContent = isBusy ? "Pensando" : "Enviar";
 }
 
 function renderApiResults(apiResults = []) {
@@ -326,6 +423,10 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   const retrievalSeconds = timings.retrieval_seconds ?? null;
   const generationSeconds = timings.generation_seconds ?? null;
   const apiSeconds = timings.api_seconds ?? null;
+  
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (!contentWrap) return;
+
   const footer = document.createElement("footer");
   footer.className = "answer-footer";
 
@@ -333,7 +434,7 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   timing.className = "answer-timing";
   const timingParts = [`Total ${formatDuration(elapsedSeconds)}`];
   if (apiSeconds !== null && apiSeconds > 0) timingParts.push(`NBA API ${formatDuration(apiSeconds)}`);
-  if (retrievalSeconds !== null) timingParts.push(`busqueda ${formatDuration(retrievalSeconds)}`);
+  if (retrievalSeconds !== null) timingParts.push(`búsqueda ${formatDuration(retrievalSeconds)}`);
   if (generationSeconds !== null) timingParts.push(`respuesta ${formatDuration(generationSeconds)}`);
   timing.textContent = timingParts.join(" · ");
   footer.appendChild(timing);
@@ -364,7 +465,7 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   }
 
   footer.appendChild(sourceList);
-  article.appendChild(footer);
+  contentWrap.appendChild(footer);
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 
@@ -375,7 +476,7 @@ function renderStatus(data) {
   const usingQdrant = data.vector_backend === "qdrant" && data.qdrant_count != null;
   const visibleChunks = usingQdrant ? qdrantCount : chunkCount;
   
-  statusLine.textContent = `Indice: ${backend} (${visibleChunks} chunks)`;
+  statusLine.textContent = `Índice: ${backend} (${visibleChunks} chunks)`;
   indexStats.replaceChildren();
 
   // Impact summary in sidebar (simplified)
@@ -420,7 +521,7 @@ async function loadStatus() {
     const response = await fetch("/api/status");
     renderStatus(await response.json());
   } catch (error) {
-    statusLine.textContent = "Indice: no disponible";
+    statusLine.textContent = "Índice: no disponible";
   }
 }
 
@@ -478,7 +579,7 @@ function updateMeta(meta) {
   const source = meta.source_preference || "auto";
   const model = meta.model ? ` · ${meta.model}` : "";
   const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
-  const retrieval = meta.retrieval_seconds != null ? ` · busqueda ${formatDuration(meta.retrieval_seconds)}` : "";
+  const retrieval = meta.retrieval_seconds != null ? ` · búsqueda ${formatDuration(meta.retrieval_seconds)}` : "";
   retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
   renderSources(meta.contexts ?? [], meta.api_results ?? []);
 }
@@ -561,6 +662,7 @@ async function ask(question) {
       assistantBody.textContent = "Sin respuesta.";
     }
   } catch (error) {
+    clearThinking(assistantBody);
     assistantBody.parentElement.classList.add("error");
     assistantBody.textContent = error.message;
   } finally {
@@ -569,18 +671,24 @@ async function ask(question) {
   }
 }
 
+/* ── Events Handlers ────────────────────────────────────── */
 chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const question = questionInput.value.trim();
   if (!question) return;
-  questionInput.value = "";
+  resetTextarea();
   ask(question);
 });
 
 questionInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
     chatForm.requestSubmit();
   }
+});
+
+questionInput.addEventListener("input", () => {
+  resizeTextarea();
 });
 
 clearButton.addEventListener("click", () => {
@@ -593,8 +701,8 @@ clearButton.addEventListener("click", () => {
   const waterCounterValue = document.getElementById("waterCounterValue");
   if (waterCounterValue) waterCounterValue.textContent = "0 ml";
   totalWaterSavedMl = 0;
-  retrievalLine.textContent = "Sesion local";
-  addMessage("assistant", "Listo. Pregunta por reglas NBA o CBA y te doy una respuesta con fuentes verificables.");
+  retrievalLine.textContent = "Sesión local";
+  checkChatState();
 });
 
 profileSelect.addEventListener("change", () => {
@@ -607,14 +715,57 @@ themeToggle.addEventListener("click", () => {
   applyTheme(nextTheme);
 });
 
-document.querySelectorAll("[data-prompt]").forEach((button) => {
-  button.addEventListener("click", () => {
-    questionInput.value = button.dataset.prompt;
-    chatForm.requestSubmit();
+// Sidebar Toggle Click
+if (sidebarToggle) {
+  sidebarToggle.addEventListener("click", () => {
+    toggleSidebar();
   });
+}
+
+// Close sidebar on mobile when clicking the chat area
+chatLog.addEventListener("click", () => {
+  if (window.innerWidth <= 768 && !appShell.classList.contains("sidebar-collapsed")) {
+    toggleSidebar();
+  }
 });
 
+// Event Delegation for [data-prompt] (works with suggestions grid)
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-prompt]");
+  if (target) {
+    const prompt = target.dataset.prompt;
+    if (prompt) {
+      questionInput.value = prompt;
+      resizeTextarea();
+      chatForm.requestSubmit();
+    }
+  }
+});
+
+// Keyboard listener to close sidebar on Escape (on mobile)
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && window.innerWidth <= 768 && !appShell.classList.contains("sidebar-collapsed")) {
+    toggleSidebar();
+  }
+});
+
+// Handle window resizing to adjust sidebar states
+window.addEventListener("resize", () => {
+  if (window.innerWidth > 768) {
+    appShell.classList.remove("sidebar-active");
+    const isCollapsed = localStorage.getItem("rag-sidebar-collapsed") === "true";
+    applySidebarState(isCollapsed);
+  } else {
+    // Mobile: force collapse on resize
+    applySidebarState(true);
+  }
+});
+
+/* ── Initializations ────────────────────────────────────── */
 applyTheme(initialTheme());
+applySidebarState(initialSidebarState());
+checkChatState();
 applyProfile();
 loadStatus();
 loadModels();
+resizeTextarea();
