@@ -891,6 +891,63 @@ input:focus {
   overflow-wrap: anywhere;
 }
 
+.answer-api-data {
+  border: 1px solid var(--line);
+  background: var(--field);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.answer-api-data > strong {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ink);
+  margin-bottom: 8px;
+  letter-spacing: 0.3px;
+}
+
+.answer-api-block + .answer-api-block {
+  margin-top: 12px;
+}
+
+.answer-api-title {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.answer-api-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.answer-api-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.answer-api-table th,
+.answer-api-table td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.answer-api-table th {
+  background: var(--panel-strong);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.answer-api-table tr:last-child td {
+  border-bottom: none;
+}
+
 /* ── Floating Composer Container ────────────────────────── */
 .composer-container {
   position: absolute;

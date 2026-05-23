@@ -49,6 +49,7 @@ from ragcore.nba_tools import (  # noqa: E402
     maybe_fetch_nba_api,
     nba_api_results_to_dict,
     nba_api_results_to_prompt,
+    normalize_query,
 )
 from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE  # noqa: E402
 
@@ -215,6 +216,65 @@ def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -
     return any(term in lowered for term in document_terms)
 
 
+def document_focus_question(question: str) -> str:
+    """Extrae la parte documental de preguntas mixtas doc + NBA API."""
+    normalized = normalize_query(question)
+    if " y " not in normalized and "?" not in question:
+        return question
+
+    document_terms = (
+        "reglamento",
+        "regla",
+        "reglas",
+        "rules",
+        "cba",
+        "convenio",
+        "salary cap",
+        "limite salarial",
+        "luxury tax",
+        "apron",
+        "falta",
+        "technical foul",
+        "violacion",
+        "pasos",
+        "traveling",
+    )
+    live_terms = (
+        "clasificacion",
+        "standings",
+        "division",
+        "conferencia",
+        "partido",
+        "partidos",
+        "hoy",
+        "ayer",
+        "manana",
+        "stats",
+        "estadisticas",
+        "plantilla",
+        "roster",
+        "promedia",
+    )
+
+    parts = [
+        part.strip(" ¿?.,;:")
+        for part in question.replace("?", " ? ").split(" y ")
+        if part.strip(" ¿?.,;:")
+    ]
+    if len(parts) <= 1:
+        return question
+
+    scored_parts: list[tuple[int, int, str]] = []
+    for part in parts:
+        lowered = normalize_query(part)
+        doc_score = sum(1 for term in document_terms if term in lowered)
+        live_score = sum(1 for term in live_terms if term in lowered)
+        scored_parts.append((doc_score, live_score, part))
+
+    doc_parts = [part for doc_score, live_score, part in scored_parts if doc_score > 0 and doc_score >= live_score]
+    return ". ".join(doc_parts) if doc_parts else question
+
+
 def ndjson_event(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False) + "\n"
 
@@ -282,6 +342,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             mode,
             bool(api_results),
         )
+        doc_question = document_focus_question(question) if use_document_retrieval and api_results else question
 
         retrieval_started_at = time.perf_counter()
         if not use_document_retrieval:
@@ -291,7 +352,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             total_chunks = 0
         elif mode == "compare":
             first = retrieve_context(
-                question,
+                doc_question,
                 top_k=max(1, min(2, top_k)),
                 source="rules",
                 embedding_model=embedding_model,
@@ -299,7 +360,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 **extra_kwargs,
             )
             second = retrieve_context(
-                question,
+                doc_question,
                 top_k=max(1, min(2, top_k)),
                 source="cba",
                 embedding_model=embedding_model,
@@ -315,7 +376,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             total_chunks = max(first.total_chunks, second.total_chunks)
         else:
             result = retrieve_context(
-                question,
+                doc_question,
                 top_k=top_k,
                 source=source,
                 embedding_model=embedding_model,
@@ -342,7 +403,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 "generation": generation_overrides,
                 "api_results": api_payload,
                 "contexts": [
-                    chunk_to_dict(index, question, chunk, max_chunk_chars)
+                    chunk_to_dict(index, doc_question, chunk, max_chunk_chars)
                     for index, chunk in enumerate(contexts, start=1)
                 ],
             }
@@ -377,17 +438,31 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             return
 
         generation_started_at = time.perf_counter()
+        mixed_direct_api_answer = direct_api_answer if direct_api_answer and contexts else ""
+        generation_for_model = dict(generation_overrides)
+        if mixed_direct_api_answer:
+            generation_for_model["num_predict"] = min(
+                int(generation_for_model.get("num_predict") or max_predict),
+                220,
+            )
         for token in answer_with_context_stream(
-            question,
+            doc_question,
             contexts=contexts,
             model=model,
             max_chunk_chars=max_chunk_chars,
             retrieval_question=retrieval_question,
-            generation_overrides=generation_overrides,
-            api_context=api_context,
+            generation_overrides=generation_for_model,
+            api_context="" if mixed_direct_api_answer else api_context,
             response_profile=response_profile,
         ):
             yield ndjson_event({"type": "token", "token": token})
+        if mixed_direct_api_answer:
+            yield ndjson_event(
+                {
+                    "type": "token",
+                    "token": f"\n\nDatos actuales: {mixed_direct_api_answer}",
+                }
+            )
         generation_seconds = time.perf_counter() - generation_started_at
         elapsed_seconds = time.perf_counter() - started_at
         yield done_event(

@@ -159,8 +159,9 @@ def standings_answer(question: str, result: NbaApiResult) -> str | None:
             f"de la conferencia {row.get('Conference')}. [NBA API 1]"
         )
     if "clasificacion" in lowered or "clasificacion" in strip_accents(lowered):
+        rank_field = "DivisionRank" if any(row.get("Division") for row in result.rows) and "division" in lowered else "PlayoffRank"
         teams = [
-            f"{row.get('Conference')} {row.get('PlayoffRank')}. {row.get('TeamCity')} {row.get('TeamName')} ({row.get('WINS')}-{row.get('LOSSES')})"
+            f"{row.get('Division') or row.get('Conference')} {row.get(rank_field)}. {row.get('TeamCity')} {row.get('TeamName')} ({row.get('WINS')}-{row.get('LOSSES')})"
             for row in result.rows[:10]
         ]
         return "Clasificación destacada: " + "; ".join(teams) + ". [NBA API 1]"

@@ -18,7 +18,8 @@
     "poder baloncestistico", "poder baloncestico", "competitive balance",
     "paridad", "igualdad competitiva", "equilibrio competitivo",
     "equipo se hace muy bueno", "equipo demasiado bueno", "dinastia",
-    "dinastía", "tank", "tanking", "salary cap", "luxury tax", "apron", "draft"
+    "dinastía", "tank", "tanking", "salary cap", "limite salarial",
+    "límite salarial", "cap salarial", "luxury tax", "apron", "draft"
   ],
   "intents": {
     "player_stats": ["stats", "estadisticas", "estadísticas", "promedia", "promedio", "por partido", "per game", "ppg", "puntos", "rebotes", "asistencias", "robos", "tapones", "bloqueos", "triples", "porcentaje", "acierto"],
@@ -66,6 +67,14 @@
   "conferences": {
     "East": ["este", "east", "costa este", "conferencia este"],
     "West": ["oeste", "west", "costa oeste", "conferencia oeste"]
+  },
+  "divisions": {
+    "Atlantic": ["atlantic", "atlantico", "atlántico", "division atlantico", "división atlántico"],
+    "Central": ["central", "division central", "división central"],
+    "Southeast": ["southeast", "sureste", "sudeste", "division sureste", "división sureste"],
+    "Northwest": ["northwest", "noroeste", "division noroeste", "división noroeste"],
+    "Pacific": ["pacific", "pacifico", "pacífico", "division pacifico", "división pacífico"],
+    "Southwest": ["southwest", "suroeste", "sudoeste", "division suroeste", "división suroeste"]
   },
   "stat_aliases": {
     "PTS": ["puntos", "pts", "ppg", "points"],

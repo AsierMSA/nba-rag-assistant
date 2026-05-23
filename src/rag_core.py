@@ -1780,11 +1780,12 @@ def rank_chunks(
             if not selected:
                 value = rel
             else:
-                diversity = max(
+                similarities = [
                     cosine_similarity(candidate.embedding, chosen.embedding)
                     for chosen in selected
                     if candidate.embedding and chosen.embedding
-                ) if candidate.embedding else 0.0
+                ]
+                diversity = max(similarities) if similarities else 0.0
                 value = (mmr_lambda * rel) - ((1.0 - mmr_lambda) * diversity)
             if value > best_value:
                 best_value = value

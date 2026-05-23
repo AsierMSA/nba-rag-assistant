@@ -226,6 +226,11 @@ function setThinking(body, text = "Pensando") {
   body.classList.add("thinking");
   body.replaceChildren();
 
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (contentWrap) {
+    contentWrap.querySelectorAll(".shimmer-loader").forEach((loader) => loader.remove());
+  }
+
   // Shimmer effect container
   const loader = document.createElement("div");
   loader.className = "shimmer-loader";
@@ -235,7 +240,6 @@ function setThinking(body, text = "Pensando") {
     loader.appendChild(line);
   }
   
-  const contentWrap = body.closest(".message-content") || body.parentElement;
   if (contentWrap) {
     contentWrap.appendChild(loader);
   }
@@ -245,10 +249,7 @@ function clearThinking(body) {
   body.classList.remove("thinking");
   const contentWrap = body.closest(".message-content") || body.parentElement;
   if (contentWrap) {
-    const loader = contentWrap.querySelector(".shimmer-loader");
-    if (loader) {
-      loader.remove();
-    }
+    contentWrap.querySelectorAll(".shimmer-loader").forEach((loader) => loader.remove());
   }
 }
 
@@ -304,6 +305,104 @@ function renderApiResults(apiResults = []) {
 
     sourceRail.appendChild(card);
   }
+}
+
+function displayApiFields(result) {
+  const fields = Array.isArray(result.fields) ? result.fields : [];
+  if (!fields.length) return [];
+
+  const preferredByKind = {
+    standings: [
+      "Division",
+      "DivisionRank",
+      "Conference",
+      "PlayoffRank",
+      "TeamCity",
+      "TeamName",
+      "WINS",
+      "LOSSES",
+      "WinPCT",
+    ],
+    player_stats: [
+      "SEASON_ID",
+      "TEAM_ABBREVIATION",
+      "PLAYER_AGE",
+      "GP",
+      "PTS",
+      "REB",
+      "AST",
+    ],
+    roster: [
+      "PLAYER",
+      "NUM",
+      "POSITION",
+      "HEIGHT",
+      "WEIGHT",
+      "AGE",
+      "SCHOOL",
+    ],
+    team_stats: [
+      "TEAM_NAME",
+      "GP",
+      "W",
+      "L",
+      "W_PCT",
+      "PTS",
+      "REB",
+      "AST",
+    ],
+    team_games: [
+      "GAME_DATE",
+      "MATCHUP",
+      "WL",
+      "PTS",
+      "REB",
+      "AST",
+      "PLUS_MINUS",
+    ],
+  };
+  const preferred = preferredByKind[result.kind] ?? [];
+  const ordered = [
+    ...preferred.filter((field) => fields.includes(field)),
+    ...fields.filter((field) => !preferred.includes(field)),
+  ];
+  return ordered.slice(0, 8);
+}
+
+function appendApiTable(container, result, { maxRows = 8 } = {}) {
+  if (!Array.isArray(result.rows) || !result.rows.length) return false;
+  const fields = displayApiFields(result);
+  if (!fields.length) return false;
+
+  const tableWrap = document.createElement("div");
+  tableWrap.className = "answer-api-table-wrap";
+  const table = document.createElement("table");
+  table.className = "answer-api-table";
+
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const field of fields) {
+    const th = document.createElement("th");
+    th.textContent = field;
+    headerRow.appendChild(th);
+  }
+  thead.appendChild(headerRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const row of result.rows.slice(0, maxRows)) {
+    const tr = document.createElement("tr");
+    for (const field of fields) {
+      const td = document.createElement("td");
+      td.textContent = row[field] ?? "";
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  container.appendChild(tableWrap);
+  return true;
 }
 
 function renderSources(contexts = [], apiResults = []) {
@@ -409,6 +508,7 @@ function addWaterSaving(impact) {
 }
 
 function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) {
+  clearThinking(body);
   const article = body.messageArticle || body.closest(".message");
   if (!article || article.querySelector(".answer-footer")) {
     return;
@@ -462,6 +562,30 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
       list.appendChild(item);
     }
     sourceList.appendChild(list);
+  }
+
+  const tableResults = apiResults.filter(
+    (result) => !result.error && Array.isArray(result.rows) && result.rows.length,
+  );
+  if (tableResults.length) {
+    const apiData = document.createElement("div");
+    apiData.className = "answer-api-data";
+    const apiTitle = document.createElement("strong");
+    apiTitle.textContent = "Datos NBA API";
+    apiData.appendChild(apiTitle);
+
+    for (const result of tableResults) {
+      const block = document.createElement("section");
+      block.className = "answer-api-block";
+      const title = document.createElement("div");
+      title.className = "answer-api-title";
+      title.textContent = result.title || result.source || "NBA Stats";
+      block.appendChild(title);
+      appendApiTable(block, result, { maxRows: 8 });
+      apiData.appendChild(block);
+    }
+
+    footer.appendChild(apiData);
   }
 
   footer.appendChild(sourceList);
@@ -625,8 +749,6 @@ async function ask(question) {
           if (event.mode === "context") {
             clearThinking(assistantBody);
             assistantBody.textContent = "Fuentes y datos recuperados.";
-          } else if (!answer) {
-            setThinking(assistantBody);
           }
         } else if (event.type === "token") {
           answer += event.token;
@@ -648,6 +770,7 @@ async function ask(question) {
             currentMeta.api_results ?? [],
           );
         } else if (event.type === "done") {
+          clearThinking(assistantBody);
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],

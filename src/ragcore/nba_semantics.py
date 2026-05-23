@@ -91,6 +91,36 @@ def find_conference(text: str) -> str | None:
     return None
 
 
+def find_division(text: str) -> str | None:
+    lowered = normalize_query(text)
+    for division, aliases in load_nba_semantics().get("divisions", {}).items():
+        if any(normalize_query(alias) in lowered for alias in aliases):
+            return str(division)
+    return None
+
+
+def has_live_intent(text: str) -> bool:
+    return any(
+        has_any(text, intent_terms(intent))
+        for intent in (
+            "standings",
+            "schedule",
+            "scoreboard",
+            "recent_games",
+            "roster",
+            "player_stats",
+            "team_record",
+            "league_leaders",
+            "league_average",
+            "champion",
+            "playoff_picture",
+            "playoff_start",
+            "playoff_progression",
+            "mvp",
+        )
+    )
+
+
 def find_stat(text: str) -> str | None:
     lowered = normalize_query(text)
     for stat, aliases in load_nba_semantics().get("stat_aliases", {}).items():
@@ -233,9 +263,9 @@ def plan_nba_query(
     player: dict[str, Any] | None = None,
 ) -> NbaQueryPlan | None:
     lowered = normalize_query(question)
-    if has_any(question, semantic_terms("policy_terms")):
-        return None
     if not has_any(question, semantic_terms("live_terms")):
+        return None
+    if has_any(question, semantic_terms("policy_terms")) and not has_live_intent(question):
         return None
 
     team_id = int(team["id"]) if team and team.get("id") is not None else None

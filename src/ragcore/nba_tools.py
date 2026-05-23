@@ -19,6 +19,7 @@ from .nba_intents import NBA_INTENT_SPECS
 from .nba_models import MAX_ROWS_FOR_PROMPT, NbaApiResult
 from .nba_semantics import (
     NbaQueryPlan,
+    find_division,
     normalize_playoff_round_label as semantic_playoff_round_label,
     normalize_query as semantic_normalize_query,
     plan_nba_query,
@@ -230,9 +231,18 @@ def fetch_standings(
     season = season or current_nba_season()
     records = cached_standings_records(season)
     team = find_team(question)
+    division = find_division(question)
     if team:
         rows = [row for row in records if str(row.get("TeamID")) == str(team["id"])]
         title = f"Clasificación NBA {season}: {team['full_name']}"
+    elif division:
+        rows = [
+            row for row in records if str(row.get("Division")) == division
+        ]
+        rows = sorted(rows, key=lambda row: int_or_zero(row.get("DivisionRank")))
+        if rank:
+            rows = [row for row in rows if int_or_zero(row.get("DivisionRank")) == rank]
+        title = f"Clasificación NBA {season}: División {division}"
     elif conference:
         rows = [
             row for row in records if str(row.get("Conference")) == conference
@@ -256,7 +266,7 @@ def fetch_standings(
                 )[:5]
             )
         title = f"Clasificación NBA {season}"
-    fields = ["TeamCity", "TeamName", "Conference", "PlayoffRank", "WINS", "LOSSES", "WinPCT", "HOME", "ROAD", "L10"]
+    fields = ["TeamCity", "TeamName", "Conference", "Division", "DivisionRank", "PlayoffRank", "WINS", "LOSSES", "WinPCT", "HOME", "ROAD", "L10"]
     compact_rows = project_rows(rows, fields)
     return NbaApiResult(
         kind="standings",
@@ -343,6 +353,37 @@ def fetch_schedule(
     )
 
 
+def fetch_schedule_for_date(
+    question: str,
+    target_date: date,
+    team: dict[str, Any] | None = None,
+) -> NbaApiResult:
+    season = current_nba_season(target_date)
+    rows = cached_schedule_records(season)
+    filtered = []
+    for row in rows:
+        game_date = parse_schedule_date(row.get("gameDate") or row.get("gameDateUTC"))
+        if game_date != target_date:
+            continue
+        if team and str(team["id"]) not in {
+            str(row.get("homeTeam_teamId")),
+            str(row.get("awayTeam_teamId")),
+        }:
+            continue
+        filtered.append(schedule_row(row, game_date))
+
+    filtered.sort(key=lambda row: str(row.get("estado")))
+    title_team = f" de {team['full_name']}" if team else ""
+    fields = ["fecha", "visitante", "PTS visitante", "local", "PTS local", "estado", "arena", "etiqueta"]
+    return NbaApiResult(
+        kind="schedule",
+        title=f"Partidos NBA{title_team} - {target_date.isoformat()}",
+        summary=f"{len(filtered)} partido(s) encontrados en calendario oficial NBA Stats.",
+        rows=project_rows(filtered, fields)[:MAX_ROWS_FOR_PROMPT],
+        fields=fields,
+    )
+
+
 def fetch_scoreboard(
     question: str,
     team: dict[str, Any] | None = None,
@@ -371,6 +412,8 @@ def fetch_scoreboard(
                 "arena": game.get("ARENA_NAME", ""),
             }
         )
+    if not rows:
+        return fetch_schedule_for_date(question, target_date, team=team)
     title_team = f" de {team['full_name']}" if team else ""
     fields = ["visitante", "PTS visitante", "local", "PTS local", "estado", "arena"]
     return NbaApiResult(

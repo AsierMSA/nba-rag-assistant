@@ -112,6 +112,31 @@ Una forma clara de explicarlo:
 > guarda representaciones del significado para encontrar documentos relacionados
 > aunque la pregunta este formulada de otra manera.
 
+## Como se conecta con la NBA API
+
+La NBA API se usa para las preguntas que no deberian responderse desde los PDFs,
+sino desde datos estructurados y actualizados. Por ejemplo, una clasificacion,
+una plantilla, los partidos de un equipo o las estadisticas de un jugador.
+
+La idea importante es que no se deja al LLM inventarse esos datos. El sistema
+primero intenta entender que tipo de pregunta ha hecho el usuario. Si parece una
+pregunta documental, busca en Qdrant y responde con contexto del reglamento o del
+CBA. Si parece una pregunta de datos vivos, activa una consulta a la NBA API y
+usa esa informacion para construir la respuesta.
+
+Esto convierte el proyecto en un asistente hibrido:
+
+- para normativa, usa RAG sobre documentos oficiales;
+- para datos actuales, usa la NBA API;
+- para preguntas mixtas, puede combinar las dos fuentes.
+
+En la presentacion lo explicaria asi:
+
+> El LLM no esta solo. Cuando la pregunta es sobre normativa, le damos fragmentos
+> de documentos. Cuando es sobre datos actuales, consultamos una fuente externa.
+> Asi evitamos que el modelo tenga que adivinar resultados, clasificaciones o
+> estadisticas.
+
 ## Evolucion del proyecto
 
 El proyecto ha ido creciendo por capas.
