@@ -22,9 +22,12 @@ const profileHint = document.querySelector("#profileHint");
 const sidebarToggle = document.querySelector("#sidebarToggle");
 const appShell = document.querySelector("#appShell");
 const welcomeContainer = document.querySelector("#welcomeContainer");
+const sourceContainer = document.querySelector("#sourceContainer");
+const composerContainer = document.querySelector(".composer-container");
 
 // Cumulative water savings for this session (in ml)
 let totalWaterSavedMl = 0;
+let isStreaming = false;
 
 let PROFILE_PRESETS = {
   fast: {
@@ -168,12 +171,38 @@ function checkChatState() {
   }
 }
 
+function setLayoutHeightVar(name, value) {
+  document.documentElement.style.setProperty(name, `${Math.ceil(value)}px`);
+}
+
+function updateFloatingLayout() {
+  const composerHeight = composerContainer?.getBoundingClientRect().height ?? 104;
+  const sourcesVisible = sourceContainer && sourceContainer.style.display !== "none";
+  const sourceHeight = sourcesVisible ? sourceContainer.getBoundingClientRect().height : 0;
+  setLayoutHeightVar("--composer-height", composerHeight);
+  setLayoutHeightVar("--source-height", sourceHeight);
+}
+
+function isNearChatBottom(threshold = 160) {
+  const remaining = chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight;
+  return remaining <= threshold;
+}
+
+function scrollChatToBottom({ force = false } = {}) {
+  updateFloatingLayout();
+  if (force || isStreaming || isNearChatBottom()) {
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+}
+
 /* ── Composer Auto Grow ─────────────────────────────────── */
 function resizeTextarea() {
   questionInput.style.height = "auto";
   const scrollHeight = questionInput.scrollHeight;
   const nextHeight = Math.min(scrollHeight, 180);
   questionInput.style.height = `${nextHeight}px`;
+  updateFloatingLayout();
+  scrollChatToBottom();
 }
 
 function resetTextarea() {
@@ -217,7 +246,7 @@ function addMessage(role, text = "") {
   article.appendChild(contentWrap);
   
   chatLog.appendChild(article);
-  chatLog.scrollTop = chatLog.scrollHeight;
+  scrollChatToBottom({ force: true });
   body.messageArticle = article;
   return body;
 }
@@ -243,6 +272,7 @@ function setThinking(body, text = "Pensando") {
   if (contentWrap) {
     contentWrap.appendChild(loader);
   }
+  scrollChatToBottom({ force: true });
 }
 
 function clearThinking(body) {
@@ -407,11 +437,11 @@ function appendApiTable(container, result, { maxRows = 8 } = {}) {
 
 function renderSources(contexts = [], apiResults = []) {
   sourceRail.replaceChildren();
-  const sourceContainer = document.getElementById("sourceContainer");
   const sourceCount = document.getElementById("sourceCount");
   const totalItems = contexts.length + apiResults.length;
   if (!totalItems) {
     if (sourceContainer) sourceContainer.style.display = "none";
+    updateFloatingLayout();
     return;
   }
   if (sourceContainer) {
@@ -433,6 +463,10 @@ function renderSources(contexts = [], apiResults = []) {
     card.append(header, preview);
     sourceRail.appendChild(card);
   }
+  requestAnimationFrame(() => {
+    updateFloatingLayout();
+    scrollChatToBottom();
+  });
 }
 
 function formatDuration(seconds) {
@@ -590,7 +624,7 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
 
   footer.appendChild(sourceList);
   contentWrap.appendChild(footer);
-  chatLog.scrollTop = chatLog.scrollHeight;
+  scrollChatToBottom({ force: true });
 }
 
 function renderStatus(data) {
@@ -709,12 +743,13 @@ function updateMeta(meta) {
 }
 
 async function ask(question) {
+  isStreaming = true;
   addMessage("user", question);
   const assistantBody = addMessage("assistant", "");
   setThinking(assistantBody);
   sourceRail.replaceChildren();
-  const sourceContainer = document.getElementById("sourceContainer");
   if (sourceContainer) sourceContainer.style.display = "none";
+  updateFloatingLayout();
   setBusy(true);
 
   try {
@@ -758,7 +793,7 @@ async function ask(question) {
           } else {
             assistantBody.textContent = answer;
           }
-          chatLog.scrollTop = chatLog.scrollHeight;
+          scrollChatToBottom();
         } else if (event.type === "error") {
           clearThinking(assistantBody);
           assistantBody.parentElement.classList.add("error");
@@ -789,6 +824,8 @@ async function ask(question) {
     assistantBody.parentElement.classList.add("error");
     assistantBody.textContent = error.message;
   } finally {
+    isStreaming = false;
+    updateFloatingLayout();
     setBusy(false);
     questionInput.focus();
   }
@@ -817,7 +854,6 @@ questionInput.addEventListener("input", () => {
 clearButton.addEventListener("click", () => {
   chatLog.replaceChildren();
   sourceRail.replaceChildren();
-  const sourceContainer = document.getElementById("sourceContainer");
   if (sourceContainer) sourceContainer.style.display = "none";
   const waterCounter = document.getElementById("waterCounter");
   if (waterCounter) waterCounter.style.display = "none";
@@ -825,6 +861,7 @@ clearButton.addEventListener("click", () => {
   if (waterCounterValue) waterCounterValue.textContent = "0 ml";
   totalWaterSavedMl = 0;
   retrievalLine.textContent = "Sesión local";
+  updateFloatingLayout();
   checkChatState();
 });
 
@@ -882,7 +919,29 @@ window.addEventListener("resize", () => {
     // Mobile: force collapse on resize
     applySidebarState(true);
   }
+  updateFloatingLayout();
+  scrollChatToBottom();
 });
+
+if (composerContainer && "ResizeObserver" in window) {
+  new ResizeObserver(() => {
+    updateFloatingLayout();
+    scrollChatToBottom();
+  }).observe(composerContainer);
+}
+
+if (sourceContainer && "ResizeObserver" in window) {
+  new ResizeObserver(() => {
+    updateFloatingLayout();
+    scrollChatToBottom();
+  }).observe(sourceContainer);
+  sourceContainer.addEventListener("toggle", () => {
+    requestAnimationFrame(() => {
+      updateFloatingLayout();
+      scrollChatToBottom({ force: true });
+    });
+  });
+}
 
 /* ── Initializations ────────────────────────────────────── */
 applyTheme(initialTheme());
@@ -892,3 +951,4 @@ applyProfile();
 loadStatus();
 loadModels();
 resizeTextarea();
+updateFloatingLayout();
