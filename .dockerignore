@@ -6,4 +6,5 @@ __pycache__
 .DS_Store
 data
 tools/qdrant
+tools/docker
 .qdrant-initialized

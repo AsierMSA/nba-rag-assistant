@@ -1,54 +1,189 @@
 # NBA RAG Assistant
 
-Proyecto base para el TFM sobre un asistente RAG orientado a normativa y datos de la NBA.
+Asistente RAG local para consultar normativa NBA, CBA y datos vivos de NBA Stats.
+El proyecto combina recuperación documental sobre PDFs oficiales, generación local
+con Ollama, embeddings de Gemini u Ollama, Qdrant como base vectorial principal,
+SQLite como índice auxiliar y una UI web tipo chatbot.
 
-## Estado actual
+Está pensado como proyecto de TFM: es reproducible con Docker, expone API FastAPI
+con OpenAPI, incluye scripts de evaluación y mantiene una separación clara entre
+ingesta, recuperación, generación, herramientas NBA y frontend.
 
-La version actual incluye scripts CLI, una API FastAPI con streaming NDJSON y
-documentacion OpenAPI automatica, una UI web tipo chatbot y un MVP RAG sobre PDFs
-normativos de la NBA con Qdrant como backend vectorial recomendado.
+## Qué incluye
 
-## Estructura
+- RAG sobre PDFs de `docs/`: CBA y reglas oficiales NBA 2025-26.
+- Chunking estructural: limpia cabeceras/pies repetidos, respeta secciones,
+  reglas, artículos, páginas y añade contexto documental a cada chunk.
+- Embeddings con `google:auto-free` por defecto, usando Gemini free tier si hay
+  `GEMINI_API_KEY`, con fallback local a modelos de Ollama.
+- Backend vectorial Qdrant recomendado y SQLite como respaldo simple.
+- Recuperación híbrida: vectorial más SQLite FTS5, fusionada con Reciprocal Rank
+  Fusion.
+- MMR para diversidad de contexto, rerank LLM opcional y reranker especializado
+  opcional con CrossEncoder.
+- API FastAPI con streaming NDJSON.
+- Frontend web estático servido por FastAPI en local o Nginx en Docker.
+- Integración con `nba_api` para datos vivos: standings, calendario, resultados,
+  rosters, jugadores, líderes, playoffs, campeones y proxy estadístico de MVP.
+- Planner semántico configurable en `config/nba_semantics.json`; el LLM no decide
+  libremente qué endpoint NBA llamar.
+- Perfiles de respuesta: rápida, normal, precisa y técnica.
+- Estimación configurable de impacto ambiental por consulta.
+- Scripts de evaluación para retrieval, QA y planner NBA.
+- Tests unitarios del core RAG y herramientas NBA.
+
+## Arquitectura
+
+```text
+Usuario
+  |
+  | UI web / CLI
+  v
+FastAPI o scripts
+  |
+  +-- Planner NBA vivo ---------------------> nba_api
+  |
+  +-- Recuperación documental
+        |
+        +-- Embedding de query
+        |     +-- Gemini embeddings, si hay GEMINI_API_KEY
+        |     +-- Ollama embeddings, si se usa fallback local
+        |
+        +-- Qdrant vectorial
+        +-- SQLite FTS5 auxiliar
+        +-- MMR / RRF / rerank opcional
+  |
+  v
+Prompt con contexto documental y/o datos NBA
+  |
+  v
+Ollama chat model
+  |
+  v
+Respuesta con fuentes, datos actuales e impacto estimado
+```
+
+## Estructura del proyecto
 
 ```text
 nba-rag-assistant/
+├── README.md
+├── requirements.txt
+├── docker-compose.yml
+├── Dockerfile.api
+├── .dockerignore
+├── .gitignore
 ├── assets/
 │   └── branding/
+│       └── nba-logo-on-transparent-background-free-vector.jpg
 ├── config/
 │   ├── env.example
+│   ├── nba_semantics.json
+│   ├── nba_planner_eval.json
+│   ├── qa_eval.json
+│   ├── retrieval_eval.json
 │   └── pyrightconfig.json
 ├── data/
+│   └── .gitkeep
 ├── docs/
+│   ├── CBA_removed.pdf
+│   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
 │   └── tfm/
-│       └── EXPLICACION_TFM.md
-├── src/
-│   └── ragcore/
-├── tests/
+│       ├── EXPLICACION_TFM.md
+│       ├── guia_presentacion_tfm.md
+│       └── speech.txt
 ├── scripts/
-    ├── ask_docs.py
-    ├── ingest_docs.py
-    ├── migrate_sqlite_to_qdrant.py
-    ├── ollama_chat.py
-    ├── ollama_prompt.py
-    └── ollama_status.py
+│   ├── ask_docs.py
+│   ├── evaluate_answers.py
+│   ├── evaluate_nba_planner.py
+│   ├── evaluate_retrieval.py
+│   ├── ingest_docs.py
+│   ├── migrate_sqlite_to_qdrant.py
+│   ├── ollama_chat.py
+│   ├── ollama_prompt.py
+│   ├── ollama_status.py
+│   └── web_chat.py
+├── src/
+│   ├── rag_core.py
+│   └── ragcore/
+│       ├── api.py
+│       ├── config.py
+│       ├── document_processing.py
+│       ├── impact.py
+│       ├── knowledge.py
+│       ├── model_identity.py
+│       ├── models.py
+│       ├── nba_answering.py
+│       ├── nba_entities.py
+│       ├── nba_formatting.py
+│       ├── nba_intents.py
+│       ├── nba_models.py
+│       ├── nba_semantics.py
+│       ├── nba_tools.py
+│       ├── qdrant_runtime.py
+│       ├── qdrant_store.py
+│       ├── sources.py
+│       └── sqlite_store.py
+├── tests/
+│   ├── test_nba_tools.py
+│   └── test_rag_core.py
+├── tools/
+│   └── qdrant/
 └── web/
+    ├── Dockerfile
+    ├── index.html
+    ├── nginx.conf
+    └── static/
+        ├── app.js
+        ├── style.css
+        └── nba-logo-on-transparent-background-free-vector.jpg
 ```
+
+Notas de carpetas:
+
+- `data/` guarda artefactos generados: `rag_index.db`, caché de embeddings,
+  copia SQLite de chunks para FTS5, almacenamiento local Qdrant y logs. Está
+  ignorada salvo `.gitkeep`.
+- `tools/qdrant/` puede contener un binario local de Qdrant descargado a mano.
+  Está ignorado por Git.
+- `snapshots/`, si existe en tu entorno, se usa para capturas o comprobaciones
+  locales y no forma parte del core.
+- `src/rag_core.py` funciona como fachada de compatibilidad para que los scripts
+  importen una API estable mientras la implementación vive en `src/ragcore/`.
+- `scripts/web_chat.py` es un launcher compatible; la app FastAPI vive en
+  `src/ragcore/api.py`, que también es el módulo usado por Docker.
 
 ## Requisitos
 
-- Python 3.10 o superior
-- Docker y Docker Compose para el despliegue reproducible
-- Ollama ejecutandose en `http://127.0.0.1:11434`
-- Modelos locales disponibles, por ejemplo `qwen2.5:3b-instruct`;
-  el modo rapido usa `qwen2.5:1.5b`
-- `GEMINI_API_KEY` para usar embeddings de Google en free tier (recomendado)
-- Modelo de embeddings local disponible, por ejemplo `bge-m3` o `nomic-embed-text` (fallback)
-- `pdftotext` disponible en el sistema
-- `nba_api` para consultas vivas contra NBA Stats (incluido en `requirements.txt`)
+- Python 3.10 o superior.
+- Docker y Docker Compose para el despliegue reproducible.
+- Ollama en `http://127.0.0.1:11434`.
+- Modelos de chat recomendados en Ollama:
+  `qwen2.5:3b-instruct`, `qwen2.5:1.5b`, `gemma3:4b`.
+- Modelo de embeddings local opcional:
+  `bge-m3`, `mxbai-embed-large`, `snowflake-arctic-embed` o `nomic-embed-text`.
+- `GEMINI_API_KEY` para embeddings remotos de Gemini, recomendado por calidad y
+  coste local bajo.
+- `pdftotext`, normalmente instalado con `poppler-utils`.
+- Dependencias Python de `requirements.txt`: `qdrant-client`, `nba_api`,
+  `fastapi` y `uvicorn[standard]`.
 
-## Uso
+En Ubuntu/Debian:
 
-Preparar el entorno Python del proyecto:
+```bash
+sudo apt install poppler-utils
+```
+
+Modelos Ollama sugeridos:
+
+```bash
+ollama pull qwen2.5:3b-instruct
+ollama pull qwen2.5:1.5b
+ollama pull gemma3:4b
+ollama pull nomic-embed-text
+```
+
+## Instalación local
 
 ```bash
 python3 -m venv .venv
@@ -57,70 +192,53 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Si el entorno ya existe, basta con activarlo antes de lanzar cualquier script:
-
-```bash
-source .venv/bin/activate
-```
-
-Todos los comandos de esta guia asumen que estas dentro del entorno virtual. En
-Ubuntu/Debian recientes, instalar con el `python3` del sistema puede fallar por
-PEP 668; usa el `.venv` del proyecto para evitarlo.
-
-Configurar Gemini una vez:
+Configura variables:
 
 ```bash
 cp config/env.example .env
 ```
 
-Edita `.env` y deja la clave asi:
+Edita `.env` al menos con:
 
 ```env
-GEMINI_API_KEY=tu_api_key
+GEMINI_API_KEY=tu_api_key_de_gemini
+RAG_VECTOR_BACKEND=qdrant
+QDRANT_URL=http://127.0.0.1:6333
+QDRANT_COLLECTION=nba_chunks
+OLLAMA_HOST=http://127.0.0.1:11434
 ```
 
-Las comillas son opcionales mientras la clave no tenga espacios. El proyecto
-carga `.env` automaticamente al ejecutar los scripts, y `.gitignore` evita que
-ese archivo se comitee.
+El proyecto carga `.env` automáticamente desde `src/ragcore/config.py` sin pisar
+variables ya exportadas. `.gitignore` evita comitear `.env`.
 
-## Dockerizacion completa
+## Arranque rápido con Docker
 
-El proyecto incluye un despliegue reproducible con `docker-compose.yml`:
-
-- `qdrant`: base vectorial persistente.
-- `api`: API FastAPI en `http://localhost:8000`.
-- `frontend`: Nginx sirviendo la UI en `http://localhost:8080` y proxy de `/api`.
-- `ollama`: opcional mediante perfil Compose.
-
-Arranque usando un Ollama ya instalado en tu maquina host:
+Usando Ollama instalado en la máquina host:
 
 ```bash
-systemctl --user enable --now ollama.service  # si usas el servicio de usuario incluido en tu entorno
 docker compose up --build
 ```
 
-Si no usas `systemd --user`, arranca Ollama manualmente exponiendolo al bridge
-de Docker:
+Servicios:
+
+- Qdrant: `http://localhost:6333`
+- API FastAPI: `http://localhost:8000`
+- Swagger/OpenAPI: `http://localhost:8000/docs`
+- Frontend: `http://localhost:8080`
+
+Si Ollama no está escuchando para contenedores, arráncalo así en otra terminal:
 
 ```bash
 OLLAMA_HOST=0.0.0.0:11434 ollama serve
 ```
 
-Despues abre:
-
-```text
-Frontend: http://localhost:8080
-API docs: http://localhost:8000/docs
-OpenAPI:  http://localhost:8000/openapi.json
-```
-
-Si quieres que Compose arranque tambien Ollama:
+Si quieres que Compose arranque Ollama también:
 
 ```bash
 DOCKER_OLLAMA_HOST=http://ollama:11434 docker compose --profile ollama up --build
 ```
 
-En otra terminal puedes descargar los modelos dentro del contenedor:
+Y descarga modelos dentro del contenedor:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
@@ -128,232 +246,204 @@ docker compose exec ollama ollama pull qwen2.5:1.5b
 docker compose exec ollama ollama pull gemma3:4b
 ```
 
-Indexar los PDFs contra el Qdrant de Compose:
+Indexar PDFs en el Qdrant de Compose:
 
 ```bash
 docker compose run --rm api python scripts/ingest_docs.py --vector-backend qdrant
 ```
 
-Compose lee `.env` para variables como `GEMINI_API_KEY`. Dentro de Docker, si
-quieres cambiar el runtime de Ollama usa `DOCKER_OLLAMA_HOST`; se evita reutilizar
-`OLLAMA_HOST=http://127.0.0.1:11434` porque dentro de un contenedor apuntaria a
-la propia API.
+Compose monta `./data`, `./docs` y `./.env`. Dentro de Docker, evita usar
+`OLLAMA_HOST=http://127.0.0.1:11434` porque apuntaría al propio contenedor.
+Usa `DOCKER_OLLAMA_HOST` para sobrescribir el host de Ollama.
 
-Comprobar estado del servidor y modelos:
+## Arranque local sin Docker
 
-```bash
-python3 scripts/ollama_status.py
-```
-
-Enviar una consulta unica:
+Comprueba Ollama:
 
 ```bash
-python3 scripts/ollama_prompt.py "Resume que es un sistema RAG en una frase."
-python3 scripts/ollama_prompt.py "Resume que es un sistema RAG en una frase." --model llama3.1
+python scripts/ollama_status.py
 ```
 
-Abrir un chat por terminal:
+Prueba un prompt:
 
 ```bash
-python3 scripts/ollama_chat.py
-python3 scripts/ollama_chat.py --model llama3.1
-python3 scripts/ollama_chat.py --no-stream
+python scripts/ollama_prompt.py "Resume que es un sistema RAG en una frase."
 ```
 
-Indexar los PDFs de `docs/` para RAG:
+Chat simple por terminal:
 
 ```bash
-python3 scripts/ingest_docs.py
+python scripts/ollama_chat.py
+python scripts/ollama_chat.py --model qwen2.5:3b-instruct
+python scripts/ollama_chat.py --no-stream
 ```
 
-La indexacion es incremental: reutiliza documentos sin cambios y guarda en SQLite
-el tamano, la fecha de modificacion, la version de indice, el modelo de embeddings
-y la configuracion de chunking. Tambien elimina del indice documentos que ya no
-esten en `docs/`.
-
-Opciones utiles de ingesta:
+Arranca la API y la UI:
 
 ```bash
-python3 scripts/ingest_docs.py --dry-run
-python3 scripts/ingest_docs.py --force
-python3 scripts/ingest_docs.py --reset
-python3 scripts/ingest_docs.py --chunk-size 1000 --overlap 250
-python3 scripts/ingest_docs.py --embedding-model google:auto-free
-python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
-python3 scripts/ingest_docs.py --embedding-model bge-m3
-python3 scripts/ingest_docs.py --embedding-model bge-m3 --batch-size 64
-python3 scripts/ingest_docs.py --embedding-model nomic-embed-text
+python scripts/web_chat.py
 ```
 
-Por defecto el proyecto usa `google:auto-free`, que intenta el embedding de
-Gemini mas avanzado disponible en free tier y, si no se puede, hace fallback
-al mejor embedding local instalado (`bge-m3`, `mxbai-embed-large`,
-`snowflake-arctic-embed` o `nomic-embed-text`). Si cambias el modelo de embeddings,
-reindexa con `--reset` y usa ese mismo modelo al consultar. Ejemplo fijando
-Gemini manualmente:
+Abre:
+
+```text
+http://127.0.0.1:8000
+http://127.0.0.1:8000/docs
+http://127.0.0.1:8000/openapi.json
+```
+
+Opciones del servidor:
 
 ```bash
-python3 scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
-python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --embedding-model google:gemini-embedding-001
+python scripts/web_chat.py --host 0.0.0.0 --port 8000
+python scripts/web_chat.py --reload
 ```
 
-La ingesta usa `RETRIEVAL_DOCUMENT` para fragmentos de PDF, `RETRIEVAL_QUERY`
-para preguntas y anade titulos por documento/pagina a los embeddings para
-mejorar la recuperacion semantica.
+## Qdrant
 
-El chunking intenta respetar la estructura de documentos normativos: elimina
-cabeceras/pies repetidos de pagina, detecta reglas, articulos y secciones, y
-anade contexto `Document`, `Section` y `Pages` a cada chunk. El solapamiento
-por defecto es moderado para evitar fragmentos que empiecen en mitad de palabra
-o frase.
+Qdrant es el backend recomendado. En Docker se arranca como servicio. En local,
+si tienes un binario en `tools/qdrant/bin/qdrant`, la web y algunos scripts pueden
+arrancarlo automáticamente mediante `ManagedQdrant`.
 
-La ingesta mantiene una cache local de embeddings en SQLite por modelo, titulo
-y hash de contenido. Si el proceso se corta o repites una reindexacion con los
-mismos chunks, reutiliza lo ya calculado. Puedes desactivarla con
-`--no-embedding-cache`.
-
-Para la capa gratuita de Gemini, la ingesta usa por defecto `--batch-size 20`
-y `--request-delay 1`. Si aparece un 429, espera y reintenta automaticamente;
-puedes suavizarla mas con `--batch-size 10 --request-delay 2 --retry-delay 60`.
-
-## Base vectorial (Qdrant) - recomendado
-
-Este proyecto soporta **Qdrant** como base vectorial (estado del arte, muy eficiente).
-
-### 1) Instalar y arrancar Qdrant (sin Docker)
-
-- Descarga el binario apropiado desde el repositorio oficial de Qdrant y descomprímelo.
-- Arráncalo apuntando a un directorio persistente, por ejemplo:
+Arranque manual local:
 
 ```bash
 mkdir -p data/qdrant
 QDRANT__STORAGE__STORAGE_PATH=./data/qdrant ./tools/qdrant/bin/qdrant --disable-telemetry
 ```
 
-Por defecto escucha en `http://127.0.0.1:6333`.
-La API FastAPI (`scripts/web_chat.py`) intenta arrancar este binario
-automaticamente en modo local si Qdrant no esta ya disponible. En Docker Compose,
-Qdrant se ejecuta como servicio separado.
-
-### 2) Configurar variables de entorno
-
-Exporta estas variables (puedes ponerlas en tu `.env`):
-
-```bash
-QDRANT_URL="http://127.0.0.1:6333"
-QDRANT_COLLECTION="nba_chunks"
-RAG_VECTOR_BACKEND="qdrant"
-```
-
-### 3) Migrar tu índice actual de SQLite a Qdrant (sin re-embeddings)
-
-Si ya tienes `data/rag_index.db` indexado, migra así:
-
-```bash
-python3 scripts/migrate_sqlite_to_qdrant.py --reset
-```
-
-### 4) Indexar directamente en Qdrant a partir de ahora
-
-```bash
-python3 scripts/ingest_docs.py --vector-backend qdrant
-```
-
-### 5) Consultar usando Qdrant
-
-Por defecto, el proyecto esta pensado para usar Qdrant como backend principal
-si `RAG_VECTOR_BACKEND=qdrant` esta en `.env`. SQLite queda como respaldo simple
-para tests o pruebas puntuales.
-
-Hacer preguntas sobre la normativa cargada:
-
-```bash
-python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?"
-python3 scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --top-k 1 --max-chunk-chars 220
-python3 scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7
-```
-
-Por defecto la recuperacion usa ranking semantico, senales lexicales y MMR sin
-re-ranking con LLM para responder mas rapido. Si quieres priorizar calidad sobre
-latencia en una consulta concreta, activa el re-ranking:
-
-```bash
-python3 scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7 --rerank
-```
-
-La recuperacion tambien puede usar modo hibrido: ranking vectorial + busqueda
-exacta SQLite FTS5 fusionados con Reciprocal Rank Fusion (RRF). Esta activado
-por defecto y ayuda con consultas que contienen terminos legales exactos como
-`Article VII`, `Rule No. 10`, `Second Apron` o `Tax Level`.
-
-```bash
-python3 scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --source cba
-python3 scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --source cba --no-hybrid
-python3 scripts/ask_docs.py "Que dice Rule No. 10 sobre traveling?" --source rules --fts-candidates 60
-```
-
-Si usas Qdrant, la ingesta conserva tambien una copia local de chunks en SQLite
-para el indice textual FTS5. Qdrant sigue siendo el backend vectorial principal.
-
-Reranker especializado opcional:
+Variables relacionadas:
 
 ```env
-RAG_SPECIALIZED_RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
-RAG_SPECIALIZED_RERANKER_CANDIDATES=16
+RAG_VECTOR_BACKEND=qdrant
+QDRANT_URL=http://127.0.0.1:6333
+QDRANT_COLLECTION=nba_chunks
 ```
 
-Este reranker requiere instalar `sentence-transformers`. Si no esta instalado o
-el modelo falla al cargar, el sistema sigue con el ranking normal sin romper la
-consulta. Para consultas puntuales tambien puedes pasarlo desde CLI:
+Migrar un índice SQLite existente a Qdrant sin recalcular embeddings:
 
 ```bash
-python3 scripts/ask_docs.py "Compara luxury tax y salary cap" --source cba --specialized-reranker-model cross-encoder/ms-marco-MiniLM-L-6-v2
+python scripts/migrate_sqlite_to_qdrant.py --reset
+python scripts/migrate_sqlite_to_qdrant.py --collection nba_chunks --batch-size 256
 ```
 
-Forzar el PDF de reglas o el CBA:
+Aunque uses Qdrant, la ingesta conserva una copia local SQLite para FTS5 y
+estado incremental.
+
+## Ingesta de documentos
+
+Indexar todos los PDFs de `docs/`:
 
 ```bash
-python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 2
-python3 scripts/ask_docs.py "What is the salary cap?" --source cba --top-k 3
-python3 scripts/ask_docs.py "What is the salary cap?" --source cba --top-k 3 --model llama3.1
+python scripts/ingest_docs.py --vector-backend qdrant
 ```
 
-Ver solo el contexto recuperado, sin generar respuesta:
+La ingesta es incremental. Para cada documento guarda tamaño, fecha de
+modificación, versión de índice, modelo de embeddings y configuración de
+chunking. Si un PDF no cambia, reutiliza su índice. Si un PDF desaparece de
+`docs/`, elimina sus chunks.
+
+Opciones útiles:
 
 ```bash
-python3 scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 1 --context-only
+python scripts/ingest_docs.py --dry-run
+python scripts/ingest_docs.py --force
+python scripts/ingest_docs.py --reset
+python scripts/ingest_docs.py --chunk-size 1200 --overlap 260
+python scripts/ingest_docs.py --embedding-model google:auto-free
+python scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
+python scripts/ingest_docs.py --embedding-model bge-m3 --batch-size 64
+python scripts/ingest_docs.py --embedding-model nomic-embed-text
+python scripts/ingest_docs.py --no-embedding-cache
 ```
 
-Abrir la UI web tipo chatbot:
+Detalles importantes:
+
+- `google:auto-free` intenta resolver el mejor modelo Gemini disponible para la
+  clave configurada.
+- Si no hay Gemini, se busca un modelo local instalado en Ollama.
+- La ingesta usa task type `RETRIEVAL_DOCUMENT`.
+- Las consultas usan task type `RETRIEVAL_QUERY`.
+- Los embeddings de documento incluyen título del documento y páginas.
+- La caché local de embeddings evita recalcular chunks ya procesados.
+- Con Gemini, usa lotes moderados y pausas para respetar cuotas.
+- Si cambias de modelo de embeddings, reindexa con `--reset` y consulta con el
+  mismo modelo.
+
+Ejemplo fijando Gemini:
 
 ```bash
-python3 scripts/web_chat.py
+python scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
+python scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --embedding-model google:gemini-embedding-001
 ```
 
-Despues abre:
+## Consultas por CLI
+
+Pregunta normal:
+
+```bash
+python scripts/ask_docs.py "Que dice el CBA sobre el salary cap?"
+```
+
+Control de fuente y contexto:
+
+```bash
+python scripts/ask_docs.py "What is a traveling violation?" --source rules --top-k 2
+python scripts/ask_docs.py "What is the salary cap?" --source cba --top-k 3
+python scripts/ask_docs.py "Compara luxury tax y salary cap en el CBA." --source cba --top-k 7
+python scripts/ask_docs.py "What is a traveling violation?" --context-only
+```
+
+Modelo, perfil y streaming:
+
+```bash
+python scripts/ask_docs.py "Explica first apron y second apron" --model gemma3:4b
+python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --profile precise
+python scripts/ask_docs.py "Que es traveling?" --no-stream
+```
+
+Retrieval avanzado:
+
+```bash
+python scripts/ask_docs.py "Que dice Rule No. 10 sobre traveling?" --source rules --fts-candidates 60
+python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --source cba --no-hybrid
+python scripts/ask_docs.py "Compara luxury tax y salary cap" --rerank
+python scripts/ask_docs.py "Compara luxury tax y salary cap" --specialized-reranker-model cross-encoder/ms-marco-MiniLM-L-6-v2
+```
+
+Perfiles disponibles:
+
+- `fast`: respuesta breve, menos contexto y menos coste local.
+- `normal`: equilibrio para uso diario.
+- `precise`: más contexto para comparaciones o preguntas legales.
+- `expert`: más contexto y tono técnico para salary cap, aprons, excepciones,
+  RFA, Bird rights o reglas por secciones.
+
+## UI web
+
+La UI está en `web/` y habla con `/api/ask-stream`. Permite:
+
+- modo respuesta;
+- modo solo fuentes;
+- comparación reglas/CBA;
+- selección de fuente `auto`, `rules` o `cba`;
+- selección de modelo de chat y embeddings;
+- control de `top-k` y tamaño de contexto;
+- activación de rerank LLM;
+- perfiles de respuesta;
+- streaming de tokens;
+- panel de fuentes recuperadas;
+- estado de índice y Qdrant;
+- diagnóstico de aceleración local;
+- contador de impacto ambiental estimado.
+
+Ejemplos de preguntas:
 
 ```text
-http://127.0.0.1:8000
-```
-
-La aplicacion local se sirve con FastAPI/Uvicorn. La documentacion interactiva
-queda disponible en:
-
-```text
-http://127.0.0.1:8000/docs
-http://127.0.0.1:8000/openapi.json
-```
-
-La interfaz permite consultar en modo respuesta, ver solo fuentes recuperadas,
-comparar reglas y CBA, cambiar `top-k`, seleccionar fuente y escoger modelos
-de chat y embeddings desde desplegables. El toggle `Rerank LLM` esta apagado
-por defecto; activarlo puede mejorar el orden de fuentes, pero aumenta la
-latencia en CPU.
-
-La UI tambien detecta preguntas que requieren datos vivos de NBA Stats y llama
-automaticamente a la API de la NBA mediante `nba_api`. Ejemplos:
-
-```text
+Que es una violacion de pasos segun las reglas NBA?
+Que dice el CBA sobre el salary cap?
+Compara luxury tax y salary cap en el CBA.
+Explica first apron y second apron en el CBA.
 clasificacion NBA actual
 partidos de hoy Lakers
 ultimos partidos de Boston Celtics
@@ -363,48 +453,110 @@ Se han clasificado los Lakers para finales de conferencia?
 Quien es el MVP actual de la NBA?
 ```
 
-Las consultas vivas pasan por una capa semantica en `config/nba_semantics.json`:
-detecta intencion (`schedule`, `scoreboard`, `standings`, `playoff_team_path`,
-`mvp_candidates`, etc.), entidades NBA, ronda, conferencia, fecha y estadistica.
-Despues llama una herramienta concreta de `nba_api`; el LLM no elige endpoints
-libremente. Para MVP, NBA Stats no expone aqui el ganador oficial vigente, asi
-que el asistente muestra lideres/candidatos por eficiencia y produccion, dejando
-claro que es una referencia estadistica.
+Si la pregunta es puramente estadística, el sistema evita recuperar PDFs y
+responde con datos de NBA Stats. Si mezcla datos vivos y normativa, combina
+bloque NBA API con contexto documental.
 
-Para preguntas puramente estadisticas evita la busqueda en PDFs y muestra una
-tarjeta compacta con los datos devueltos por la API. Si la pregunta mezcla datos
-vivos con normativa, por ejemplo CBA o reglas, combina el contexto documental
-con el bloque `NBA API`.
+## API
 
-Perfiles recomendados de respuesta:
+La API vive en `src/ragcore/api.py`. `scripts/web_chat.py` solo añade `src/` al
+`PYTHONPATH` y llama a la entrada CLI para mantener el comando histórico.
 
-- **Rapida**: modelo ligero, menos fuentes y salida corta. Ideal para preguntas
-  directas.
-- **Normal**: equilibrio entre foco y detalle. Recomendado para uso diario.
-- **Precisa**: mas contexto y salida mas amplia. Util para comparaciones o
-  preguntas legales con varias condiciones.
-- **Tecnica**: mas contexto y prompt experto para usuarios que ya manejan
-  salary cap, aprons, excepciones, RFA, Bird rights o reglas por secciones.
+Endpoints:
 
-Los perfiles ajustan `top-k`, contexto, modelo sugerido y limite de salida por
-consulta sin cambiar tu `.env`. La UI manda el perfil al backend, asi que no es
-solo un preset visual: tambien cambia las instrucciones de respuesta.
+- `GET /`: UI web.
+- `GET /index.html`: UI web.
+- `GET /api/status`: estado del índice, backend vectorial, Qdrant, runtime
+  Ollama, aceleración e impacto.
+- `GET /api/models`: modelos detectados, sugeridos y perfiles.
+- `POST /api/ask-stream`: respuesta streaming en NDJSON.
 
-## Rendimiento local y GPU
+Payload principal de `POST /api/ask-stream`:
 
-El proyecto deja Ollama en modo seguro por defecto: no fuerza GPU ni drivers.
-Si el sistema tiene `/dev/dri/renderD*` y una iGPU Intel/AMD/NVIDIA, la UI web
-muestra un bloque **Aceleracion** con el diagnostico local. En equipos con iGPU
-Intel, Ollama solo usara GPU si tu instalacion/backend lo soporta; si no, seguira
-por CPU sin romper nada.
+```json
+{
+  "question": "Que dice el CBA sobre el salary cap?",
+  "mode": "answer",
+  "responseProfile": "normal",
+  "source": "auto",
+  "topK": 3,
+  "maxChunkChars": 520,
+  "model": "gemma3:4b",
+  "embeddingModel": "google:auto-free",
+  "useMMR": true,
+  "enableRerank": false
+}
+```
 
-Variables opcionales para `.env`:
+Eventos NDJSON emitidos:
+
+- `meta`: configuración efectiva, fuentes recuperadas, tiempos y resultados NBA.
+- `token`: fragmentos de respuesta generada.
+- `done`: tiempos finales e impacto estimado.
+- `error`: error recuperable para la UI.
+
+## Datos vivos NBA
+
+La capa viva está en `src/ragcore/nba_tools.py` y módulos relacionados. Usa:
+
+- `nba_semantics.py` para planificar consultas.
+- `nba_intents.py` como registro de intents y endpoints.
+- `nba_entities.py` para resolver equipos, jugadores y alias.
+- `nba_formatting.py` para serializar resultados a prompt, UI y evaluación.
+- `nba_answering.py` para respuestas deterministas cuando no hace falta LLM.
+- `config/nba_semantics.json` para términos, aliases, rondas, conferencias,
+  divisiones, estadísticas y señales de política.
+
+Intents cubiertos por la evaluación:
+
+- `scoreboard`
+- `schedule`
+- `team_games`
+- `team_record`
+- `team_stats`
+- `standings`
+- `roster`
+- `position_roster`
+- `player_stats`
+- `league_leaders`
+- `league_average`
+- `playoff_picture`
+- `playoff_schedule`
+- `playoff_team_path`
+- `mvp_candidates`
+- `champion`
+
+Para MVP, NBA Stats no expone aquí un ganador oficial vigente, así que el
+asistente muestra líderes o candidatos por producción y eficiencia, dejando claro
+que es una referencia estadística.
+
+## Configuración
+
+Variables principales:
+
+```env
+GEMINI_API_KEY=tu_api_key_de_gemini
+RAG_VECTOR_BACKEND=qdrant
+QDRANT_URL=http://127.0.0.1:6333
+QDRANT_COLLECTION=nba_chunks
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_BIN=/ruta/opcional/a/ollama
+DOCKER_OLLAMA_HOST=http://ollama:11434
+```
+
+Rendimiento Ollama:
 
 ```env
 RAG_OLLAMA_NUM_THREADS=12
 RAG_OLLAMA_NUM_CTX=2048
 RAG_OLLAMA_NUM_PREDICT=512
 RAG_OLLAMA_KEEP_ALIVE=5m
+RAG_OLLAMA_NUM_GPU=999
+```
+
+Retrieval:
+
+```env
 RAG_ENABLE_QUERY_TRANSLATION=0
 RAG_QUERY_EMBED_CACHE_SIZE=512
 RAG_ENABLE_HYBRID_RETRIEVAL=1
@@ -412,32 +564,9 @@ RAG_FTS_CANDIDATES=40
 RAG_RRF_K=60
 RAG_SPECIALIZED_RERANKER_MODEL=
 RAG_SPECIALIZED_RERANKER_CANDIDATES=16
-# Avanzado: dejar comentado mantiene autodeteccion segura.
-# RAG_OLLAMA_NUM_GPU=999
 ```
 
-Consejos practicos:
-
-- Baja `RAG_OLLAMA_NUM_THREADS` a `8` si notas el escritorio pesado mientras responde.
-- Baja `RAG_OLLAMA_NUM_PREDICT` a `256` para respuestas mas cortas y rapidas.
-- Mantener `Rerank LLM` apagado ahorra una llamada extra al modelo.
-- Mantener `RAG_ENABLE_QUERY_TRANSLATION=0` evita una llamada previa de traduccion
-  a Ollama; las consultas usan expansion bilingue determinista.
-- `RAG_QUERY_EMBED_CACHE_SIZE=512` reutiliza embeddings de preguntas repetidas
-  durante la sesion web, reduciendo llamadas a Gemini/Ollama.
-- `RAG_ENABLE_HYBRID_RETRIEVAL=1` combina Qdrant/SQLite vectorial con busqueda
-  textual FTS5 para mejorar terminos exactos sin una llamada extra al LLM.
-- Para comprobar uso real de iGPU Intel durante una respuesta: `intel_gpu_top`.
-
-## Impacto ambiental estimado
-
-La UI muestra un bloque **Impacto estimado** al final de cada respuesta. No es
-una medicion electrica real: calcula una aproximacion a partir del tiempo de
-recuperacion/generacion, una potencia local configurable y un rango de referencia
-para un LLM grande en cloud. El rango por defecto representa una consulta
-frontier/larga, no la media oficial de ChatGPT publicada por OpenAI.
-
-Por defecto usa supuestos conservadores y editables:
+Impacto ambiental:
 
 ```env
 RAG_IMPACT_LOCAL_ACTIVE_WATTS=75
@@ -450,107 +579,189 @@ RAG_IMPACT_FRONTIER_WATER_L_LOW=0.01
 RAG_IMPACT_FRONTIER_WATER_L_HIGH=0.05
 ```
 
-Interpretacion:
+Consejos:
 
-- `RAG local` estima Wh, gramos de CO2e y litros/ml de agua asociados a esa
-  consulta.
-- `Frente a LLM grande cloud` muestra un rango de ahorro aproximado frente a
-  el escenario cloud configurado. OpenAI ha publicado una media de ChatGPT de
-  0.34 Wh y 0.000085 galones de agua por consulta, pero esa cifra no desglosa
-  modelo, longitud ni tipo de tarea; Anthropic tampoco ofrece una tabla publica
-  equivalente por consulta. Por eso el proyecto lo presenta como rango
-  configurable, no como cifra absoluta.
-- Para defender el TFM, lo mas solido es medir tu equipo con un wattimetro o
-  herramienta de energia, actualizar `RAG_IMPACT_LOCAL_ACTIVE_WATTS`, y mantener
-  el rango cloud como escenario de comparacion.
+- Baja `RAG_OLLAMA_NUM_THREADS` si el equipo se queda pesado.
+- Baja `RAG_OLLAMA_NUM_PREDICT` para respuestas más rápidas.
+- Mantén `Rerank LLM` apagado salvo consultas difíciles.
+- Mantén `RAG_ENABLE_QUERY_TRANSLATION=0` si la expansión bilingüe determinista
+  ya funciona bien.
+- Usa `RAG_QUERY_EMBED_CACHE_SIZE` para acelerar preguntas repetidas en sesión.
+- Deja `RAG_OLLAMA_NUM_GPU` comentado si prefieres autodetección segura.
 
-Referencias utiles para justificar la metodologia:
+## Evaluación
 
-- Li et al., [*Making AI Less Thirsty*](https://arxiv.org/abs/2304.03271)
-  (arXiv:2304.03271), propone estimar huella hidrica de IA y advierte que depende
-  de ubicacion, tiempo, WUE y energia.
-- Luccioni, Viguier y Ligozat,
-  [*Estimating the Carbon Footprint of BLOOM*](https://jmlr.org/papers/v24/23-0069.html)
-  (JMLR 2023), mide entrenamiento e inferencia y remarca la dificultad de estimar
-  carbono con precision.
-- Luccioni, Jernite y Strubell,
-  [*Power Hungry Processing*](https://arxiv.org/abs/2311.16863)
-  (FAccT 2024 / arXiv:2311.16863), compara coste energetico de inferencia en
-  sistemas de ML y muestra que los modelos generativos multiproposito son mas
-  costosos.
-- Sam Altman, [*The Gentle Singularity*](https://blog.samaltman.com/the-gentle-singularity)
-  (2025), publica la media citada para ChatGPT; [DCD](https://www.datacenterdynamics.com/en/news/sam-altman-chatgpt-queries-consume-034-watt-hours-of-electricity-and-0000085-gallons-of-water/)
-  resume caveats como que no se especifica tipo de consulta, entrenamiento ni
-  variacion entre centros de datos.
+Retrieval documental:
 
-## Optimizaciones recientes
+```bash
+python scripts/evaluate_retrieval.py
+python scripts/evaluate_retrieval.py --vector-backend qdrant --request-delay 1
+```
 
-- La logica de recuperacion vive ahora en `retrieve_context`, compartida por CLI
-  y UI.
-- Las consultas reutilizan una cache del indice SQLite mientras el archivo no
-  cambie.
-- La ingesta solicita embeddings por lotes a Ollama usando `--batch-size`,
-  reduciendo llamadas HTTP frente a la version chunk a chunk.
-- La UI usa streaming local para mostrar la respuesta mientras se genera.
-- La parte web corre ahora sobre FastAPI, con validacion Pydantic y OpenAPI
-  automatico para defensa academica y pruebas de integracion.
-- Docker Compose orquesta Qdrant, API, frontend Nginx y Ollama opcional para
-  reproducibilidad completa.
-- Ollama recibe parametros de runtime desde `.env` y expone diagnostico de
-  aceleracion local en la UI.
-- La UI incluye perfiles Rapida/Normal/Precisa y muestra conteos reales de
-  Qdrant por documento cuando el backend vectorial esta activo.
-- Nuevo perfil **Tecnica** para respuestas mas utiles a usuarios con conocimiento
-  avanzado de CBA/reglas NBA.
-- La consulta cachea embeddings de pregunta repetida durante la sesion.
-- La UI muestra impacto estimado por respuesta: Wh, CO2e, agua y ahorro frente
-  a un rango configurable de LLM grande en cloud.
-- La recuperacion hibrida fusiona ranking vectorial y SQLite FTS5 con RRF.
-- Nueva capa semantica para consultas NBA actuales: planner evaluable de
-  partidos, resultados, playoffs, rosters, jugadores, clasificacion y MVP proxy.
-- Nuevo script `scripts/evaluate_answers.py` para medir QA: fuente/paginas,
-  terminos esperados, terminos prohibidos y citas validas.
+QA completo, con respuesta generada y validación de citas:
+
+```bash
+python scripts/evaluate_answers.py
+python scripts/evaluate_answers.py --retrieval-only
+python scripts/evaluate_answers.py --profile precise --model gemma3:4b
+```
+
+Planner NBA:
+
+```bash
+python scripts/evaluate_nba_planner.py
+python scripts/evaluate_nba_planner.py --include-api
+python scripts/evaluate_nba_planner.py --json-out data/nba_planner_report.json
+```
+
+Casos de evaluación:
+
+- `config/retrieval_eval.json`: fuente y términos esperados en chunks.
+- `config/qa_eval.json`: fuente, páginas, términos esperados, términos
+  prohibidos y citas.
+- `config/nba_planner_eval.json`: intent, equipo, jugador, ronda, conferencia,
+  estadística, temporada y ranking esperados.
 
 ## Tests
 
-Pruebas unitarias del core RAG sin depender de Ollama:
+Tests unitarios sin depender de Ollama para la mayoría de casos:
 
 ```bash
-python3 -m unittest discover -s tests
+python -m unittest discover -s tests
 ```
 
-Evaluacion rapida de recuperacion contra Qdrant:
+Qué cubren:
+
+- configuración y defaults de runtime;
+- estimación de impacto;
+- caché de embeddings de query;
+- chunking estructural;
+- detección de fuente documental;
+- expansión bilingüe de queries;
+- ranking, FTS5 y fusión RRF;
+- helpers NBA;
+- detección de intents;
+- parsing de fechas y temporadas NBA;
+- serialización de resultados NBA.
+
+## Módulos internos
+
+- `config.py`: constantes, `.env`, defaults, perfiles y variables de runtime.
+- `api.py`: aplicación FastAPI, endpoints, streaming NDJSON y servidor local.
+- `document_processing.py`: extracción de PDF, normalización y chunking.
+- `knowledge.py`: vocabulario, aliases y glosario de recuperación.
+- `sqlite_store.py`: tablas SQLite, FTS5, estado de documentos y chunks.
+- `qdrant_store.py`: colección Qdrant, payload indexes, upsert y búsqueda.
+- `qdrant_runtime.py`: arranque/parada local de Qdrant.
+- `models.py`: tipos de dominio compartidos.
+- `model_identity.py`: normalización de nombres de modelos.
+- `impact.py`: cálculo aproximado de energía, CO2e y agua.
+- `nba_*`: planner, entidades, herramientas, formato y respuestas de NBA Stats.
+- `sources.py`: clasificación de documentos como `rules`, `cba` u `other`.
+
+## Flujo recomendado de trabajo
+
+Primera vez:
 
 ```bash
-python3 scripts/evaluate_retrieval.py
+source .venv/bin/activate
+cp config/env.example .env
+docker compose up --build
+docker compose run --rm api python scripts/ingest_docs.py --vector-backend qdrant
 ```
 
-Evaluacion de respuestas con dataset QA:
+Desarrollo diario:
 
 ```bash
-python3 scripts/evaluate_answers.py --retrieval-only
-python3 scripts/evaluate_answers.py --model gemma3:4b --profile precise
+source .venv/bin/activate
+python scripts/web_chat.py
 ```
 
-Evaluacion del planner semantico NBA:
+Antes de enseñar o defender:
 
 ```bash
-python3 scripts/evaluate_nba_planner.py
-python3 scripts/evaluate_nba_planner.py --include-api --json-out reports/nba_planner_report.json
+python -m unittest discover -s tests
+python scripts/evaluate_retrieval.py --request-delay 1
+python scripts/evaluate_nba_planner.py
 ```
 
-El informe muestra exactitud agregada, latencias del planner, matriz
-`expected -> actual`, cobertura de intents registrados y casos fallidos. Con
-`--include-api` tambien mide latencias y errores reales de NBA Stats.
-
-Chequeo de tipos con la configuracion movida a `config/`:
+Si has tocado prompts, ranking o generación:
 
 ```bash
-pyright -p config/pyrightconfig.json
+python scripts/evaluate_answers.py --retrieval-only
+python scripts/evaluate_answers.py --profile precise
 ```
 
-## Siguiente paso recomendado
+## Troubleshooting
 
-Crear un pequeno conjunto de evaluacion con preguntas esperadas, fuentes correctas
-y metricas simples de recuperacion para comparar configuraciones de chunking,
-`top-k` y modelos locales.
+`ModuleNotFoundError: fastapi`
+
+Activa el entorno e instala dependencias:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+`Ollama no encuentra el modelo solicitado`
+
+Descarga el modelo:
+
+```bash
+ollama pull qwen2.5:3b-instruct
+```
+
+`Qdrant no está disponible`
+
+Arranca Docker Compose o el binario local:
+
+```bash
+docker compose up qdrant
+```
+
+`pdftotext no está disponible`
+
+Instala Poppler:
+
+```bash
+sudo apt install poppler-utils
+```
+
+Resultados raros tras cambiar embeddings
+
+Reindexa desde cero y usa el mismo modelo al consultar:
+
+```bash
+python scripts/ingest_docs.py --reset --embedding-model google:gemini-embedding-001
+python scripts/ask_docs.py "Que dice el CBA sobre el salary cap?" --embedding-model google:gemini-embedding-001
+```
+
+Error 429 o cuota de Gemini
+
+Reduce lotes y aumenta pausas:
+
+```bash
+python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
+```
+
+## Notas para el TFM
+
+Puntos fuertes para explicar:
+
+- La recuperación no depende solo del LLM: hay fuente, páginas, FTS5, Qdrant,
+  MMR, RRF y evaluación repetible.
+- Las consultas vivas NBA pasan por planner semántico y herramientas concretas,
+  no por selección libre del modelo.
+- La API FastAPI permite enseñar contrato OpenAPI y streaming real.
+- Docker Compose hace reproducible la demo con Qdrant, API y frontend.
+- La estimación ambiental es configurable y se presenta como aproximación, no
+  como medición eléctrica real.
+
+Referencias metodológicas usadas en el proyecto para impacto:
+
+- Li et al., *Making AI Less Thirsty*, arXiv:2304.03271.
+- Luccioni, Viguier y Ligozat, *Estimating the Carbon Footprint of BLOOM*, JMLR
+  2023.
+- Luccioni, Jernite y Strubell, *Power Hungry Processing*, FAccT 2024.
+- Sam Altman, *The Gentle Singularity*, 2025, para la cifra pública media de
+  ChatGPT citada como contexto, con caveats.

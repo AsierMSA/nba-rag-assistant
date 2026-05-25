@@ -1,0 +1,564 @@
+"""API FastAPI y UI web local para consultar el RAG NBA."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from rag_core import (
+    DEFAULT_CHAT_MODEL,
+    DEFAULT_EMBED_MODEL,
+    QDRANT_COLLECTION,
+    QDRANT_URL,
+    RagError,
+    answer_with_context_stream,
+    compress_chunk_for_question,
+    estimate_query_impact,
+    impact_assumptions,
+    index_stats,
+    local_acceleration_status,
+    model_catalog,
+    ollama_runtime_config,
+    qdrant_count,
+    qdrant_ensure_payload_indexes,
+    qdrant_is_available,
+    qdrant_source_stats,
+    resolve_vector_backend,
+    response_profile_catalog,
+    retrieve_context,
+)
+from ragcore.config import PROJECT_ROOT
+from ragcore.nba_tools import (
+    deterministic_api_answer,
+    maybe_fetch_nba_api,
+    nba_api_results_to_dict,
+    nba_api_results_to_prompt,
+    normalize_query,
+)
+from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE
+
+WEB_DIR = PROJECT_ROOT / "web"
+
+STATUS_CACHE_SECONDS = 3.0
+_STATUS_CACHE: tuple[float, dict] | None = None
+_MANAGED_QDRANT: ManagedQdrant | None = None
+
+
+class AskRequest(BaseModel):
+    """Payload validado automaticamente por FastAPI/Pydantic."""
+
+    question: str = Field(default="", min_length=0, max_length=4000)
+    mode: str = Field(default="answer")
+    response_profile: str = Field(default="normal", alias="responseProfile")
+    source: str = Field(default="auto")
+    top_k: int | None = Field(default=None, alias="topK")
+    max_chunk_chars: int | None = Field(default=None, alias="maxChunkChars")
+    max_predict: int | None = Field(default=None, alias="maxPredict")
+    num_ctx: int | None = Field(default=None, alias="numCtx")
+    temperature: float | None = Field(default=None)
+    model: str | None = Field(default=None)
+    embedding_model: str | None = Field(default=None, alias="embeddingModel")
+    use_mmr: bool = Field(default=True, alias="useMMR")
+    enable_rerank: bool | None = Field(default=None, alias="enableRerank")
+    mmr_lambda: float | None = Field(default=None, alias="mmrLambda")
+    rerank_model: str | None = Field(default=None, alias="rerankModel")
+
+
+def start_qdrant_for_web() -> ManagedQdrant:
+    managed_qdrant = ManagedQdrant(qdrant_is_available)
+    was_available = qdrant_is_available(timeout=0.2)
+    if managed_qdrant.start():
+        if was_available:
+            print(f"Qdrant disponible en {QDRANT_URL}")
+        else:
+            print(
+                f"Qdrant arrancado en {QDRANT_URL} "
+                f"(storage={QDRANT_STORAGE}, log={QDRANT_LOG})"
+            )
+        try:
+            qdrant_ensure_payload_indexes(collection=QDRANT_COLLECTION)
+        except Exception as exc:  # noqa: BLE001
+            print(f"No se pudieron preparar indices Qdrant: {exc}")
+    else:
+        print(
+            f"Qdrant no esta disponible en {QDRANT_URL}. "
+            "La API seguira usando SQLite si existe indice local."
+        )
+    return managed_qdrant
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global _MANAGED_QDRANT
+    _MANAGED_QDRANT = start_qdrant_for_web()
+    try:
+        yield
+    finally:
+        if _MANAGED_QDRANT:
+            _MANAGED_QDRANT.stop()
+
+
+app = FastAPI(
+    title="NBA RAG Assistant API",
+    description=(
+        "API para consultar un asistente RAG sobre normativa NBA, CBA y datos "
+        "vivos de NBA Stats."
+    ),
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+if (WEB_DIR / "static").exists():
+    app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
+
+
+def runtime_status() -> dict:
+    global _STATUS_CACHE
+    now = time.monotonic()
+    if _STATUS_CACHE and now - _STATUS_CACHE[0] <= STATUS_CACHE_SECONDS:
+        return dict(_STATUS_CACHE[1])
+
+    status = index_stats()
+    qdrant_available = qdrant_is_available(timeout=0.2)
+    status.update(
+        {
+            "vector_backend": resolve_vector_backend(),
+            "qdrant_available": qdrant_available,
+            "qdrant_url": QDRANT_URL,
+            "qdrant_collection": QDRANT_COLLECTION,
+            "qdrant_count": None,
+            "qdrant_sources": [],
+            "ollama_runtime": ollama_runtime_config(),
+            "acceleration": local_acceleration_status(),
+            "impact_assumptions": impact_assumptions(),
+        }
+    )
+    if qdrant_available:
+        try:
+            status["qdrant_count"] = qdrant_count(collection=QDRANT_COLLECTION)
+            status["qdrant_sources"] = qdrant_source_stats(collection=QDRANT_COLLECTION)
+        except Exception:
+            status["qdrant_count"] = None
+            status["qdrant_sources"] = []
+    _STATUS_CACHE = (now, dict(status))
+    return status
+
+
+def bounded_int(value: object, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def bounded_float(value: object, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def chunk_to_dict(index: int, question: str, chunk, max_chars: int) -> dict:
+    return {
+        "index": index,
+        "source_file": chunk.source_file,
+        "page_start": chunk.page_start,
+        "page_end": chunk.page_end,
+        "preview": compress_chunk_for_question(question, chunk.content, max_chars),
+    }
+
+
+def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -> bool:
+    if not has_api_results:
+        return True
+    if mode == "compare":
+        return True
+    lowered = question.lower()
+    document_terms = (
+        "regla",
+        "reglas",
+        "rules",
+        "cba",
+        "convenio",
+        "salary cap",
+        "limite salarial",
+        "límite salarial",
+        "luxury tax",
+        "impuesto de lujo",
+        "contrato",
+        "contract",
+        "excepcion",
+        "excepción",
+        "falta",
+        "violacion",
+        "violación",
+        "pasos",
+        "traveling",
+        "vigente",
+        "documento",
+    )
+    return any(term in lowered for term in document_terms)
+
+
+def document_focus_question(question: str) -> str:
+    """Extrae la parte documental de preguntas mixtas doc + NBA API."""
+    normalized = normalize_query(question)
+    if " y " not in normalized and "?" not in question:
+        return question
+
+    document_terms = (
+        "reglamento",
+        "regla",
+        "reglas",
+        "rules",
+        "cba",
+        "convenio",
+        "salary cap",
+        "limite salarial",
+        "luxury tax",
+        "apron",
+        "falta",
+        "technical foul",
+        "violacion",
+        "pasos",
+        "traveling",
+    )
+    live_terms = (
+        "clasificacion",
+        "standings",
+        "division",
+        "conferencia",
+        "partido",
+        "partidos",
+        "hoy",
+        "ayer",
+        "manana",
+        "stats",
+        "estadisticas",
+        "plantilla",
+        "roster",
+        "promedia",
+    )
+
+    parts = [
+        part.strip(" ¿?.,;:")
+        for part in question.replace("?", " ? ").split(" y ")
+        if part.strip(" ¿?.,;:")
+    ]
+    if len(parts) <= 1:
+        return question
+
+    scored_parts: list[tuple[int, int, str]] = []
+    for part in parts:
+        lowered = normalize_query(part)
+        doc_score = sum(1 for term in document_terms if term in lowered)
+        live_score = sum(1 for term in live_terms if term in lowered)
+        scored_parts.append((doc_score, live_score, part))
+
+    doc_parts = [part for doc_score, live_score, part in scored_parts if doc_score > 0 and doc_score >= live_score]
+    return ". ".join(doc_parts) if doc_parts else question
+
+
+def ndjson_event(event: dict) -> str:
+    return json.dumps(event, ensure_ascii=False) + "\n"
+
+
+def ask_event_stream(payload: AskRequest) -> Iterator[str]:
+    started_at = time.perf_counter()
+
+    try:
+        question = payload.question.strip()
+        if not question:
+            raise RagError("Escribe una pregunta antes de consultar.")
+
+        mode = payload.mode.strip() or "answer"
+        response_profile = payload.response_profile.strip() or "normal"
+        profile_catalog = response_profile_catalog()
+        if response_profile not in profile_catalog:
+            response_profile = "normal"
+        profile_config = profile_catalog.get(response_profile, profile_catalog["normal"])
+        source = payload.source.strip() or "auto"
+        top_k = bounded_int(payload.top_k, int(profile_config["top_k"]), 1, 10)
+        max_chunk_chars = bounded_int(
+            payload.max_chunk_chars,
+            int(profile_config["max_chunk_chars"]),
+            160,
+            1600,
+        )
+        max_predict = bounded_int(payload.max_predict, int(profile_config["num_predict"]), 64, 2048)
+        num_ctx = bounded_int(payload.num_ctx, int(profile_config["num_ctx"]), 512, 8192)
+        temperature = bounded_float(
+            payload.temperature,
+            float(profile_config.get("temperature", 0.1)),
+            0.0,
+            1.0,
+        )
+        model = (payload.model or profile_config.get("model") or DEFAULT_CHAT_MODEL).strip()
+        embedding_model = (payload.embedding_model or DEFAULT_EMBED_MODEL).strip()
+        enable_rerank = payload.enable_rerank
+        if enable_rerank is None:
+            enable_rerank = bool(profile_config.get("enable_rerank", False))
+        if mode == "context":
+            enable_rerank = False
+        rerank_model = (payload.rerank_model or model).strip()
+        extra_kwargs: dict = {
+            "use_mmr": payload.use_mmr,
+            "enable_llm_rerank": enable_rerank,
+            "rerank_model": rerank_model,
+        }
+        generation_overrides = {
+            "num_ctx": num_ctx,
+            "num_predict": max_predict,
+            "temperature": temperature,
+        }
+        if payload.mmr_lambda is not None:
+            if not 0.0 <= float(payload.mmr_lambda) <= 1.0:
+                raise RagError("mmrLambda debe ser un numero entre 0 y 1.")
+            extra_kwargs["mmr_lambda"] = float(payload.mmr_lambda)
+
+        api_started_at = time.perf_counter()
+        api_results = maybe_fetch_nba_api(question)
+        api_elapsed = time.perf_counter() - api_started_at
+        api_context = nba_api_results_to_prompt(api_results)
+        api_payload = nba_api_results_to_dict(api_results)
+        use_document_retrieval = should_retrieve_documents(
+            question,
+            mode,
+            bool(api_results),
+        )
+        doc_question = document_focus_question(question) if use_document_retrieval and api_results else question
+
+        retrieval_started_at = time.perf_counter()
+        if not use_document_retrieval:
+            contexts = []
+            source_preference = "nba-api"
+            retrieval_question = question
+            total_chunks = 0
+        elif mode == "compare":
+            first = retrieve_context(
+                doc_question,
+                top_k=max(1, min(2, top_k)),
+                source="rules",
+                embedding_model=embedding_model,
+                max_chunk_chars=max_chunk_chars,
+                **extra_kwargs,
+            )
+            second = retrieve_context(
+                doc_question,
+                top_k=max(1, min(2, top_k)),
+                source="cba",
+                embedding_model=embedding_model,
+                max_chunk_chars=max_chunk_chars,
+                **extra_kwargs,
+            )
+            contexts = [*first.contexts, *second.contexts]
+            source_preference = "rules+cba"
+            retrieval_question = (
+                f"rules: {first.retrieval_question}\n"
+                f"cba: {second.retrieval_question}"
+            )
+            total_chunks = max(first.total_chunks, second.total_chunks)
+        else:
+            result = retrieve_context(
+                doc_question,
+                top_k=top_k,
+                source=source,
+                embedding_model=embedding_model,
+                max_chunk_chars=max_chunk_chars,
+                **extra_kwargs,
+            )
+            contexts = result.contexts
+            source_preference = result.source_preference
+            retrieval_question = result.retrieval_question
+            total_chunks = result.total_chunks
+        retrieval_elapsed = time.perf_counter() - retrieval_started_at
+
+        yield ndjson_event(
+            {
+                "type": "meta",
+                "mode": mode,
+                "response_profile": response_profile,
+                "source_preference": source_preference,
+                "retrieval_question": retrieval_question,
+                "total_chunks": total_chunks,
+                "retrieval_seconds": retrieval_elapsed,
+                "api_seconds": api_elapsed,
+                "model": model,
+                "generation": generation_overrides,
+                "api_results": api_payload,
+                "contexts": [
+                    chunk_to_dict(index, doc_question, chunk, max_chunk_chars)
+                    for index, chunk in enumerate(contexts, start=1)
+                ],
+            }
+        )
+
+        if mode == "context":
+            elapsed_seconds = time.perf_counter() - started_at
+            yield done_event(
+                elapsed_seconds=elapsed_seconds,
+                retrieval_elapsed=retrieval_elapsed,
+                api_elapsed=api_elapsed,
+                generation_seconds=0.0,
+                embedding_model=embedding_model,
+                used_api=bool(api_results),
+            )
+            return
+
+        direct_api_answer = deterministic_api_answer(question, api_results)
+        if direct_api_answer and not contexts:
+            generation_started_at = time.perf_counter()
+            yield ndjson_event({"type": "token", "token": direct_api_answer})
+            generation_seconds = time.perf_counter() - generation_started_at
+            elapsed_seconds = time.perf_counter() - started_at
+            yield done_event(
+                elapsed_seconds=elapsed_seconds,
+                retrieval_elapsed=retrieval_elapsed,
+                api_elapsed=api_elapsed,
+                generation_seconds=generation_seconds,
+                embedding_model=embedding_model,
+                used_api=bool(api_results),
+            )
+            return
+
+        generation_started_at = time.perf_counter()
+        mixed_direct_api_answer = direct_api_answer if direct_api_answer and contexts else ""
+        generation_for_model = dict(generation_overrides)
+        if mixed_direct_api_answer:
+            generation_for_model["num_predict"] = min(
+                int(generation_for_model.get("num_predict") or max_predict),
+                220,
+            )
+        for token in answer_with_context_stream(
+            doc_question,
+            contexts=contexts,
+            model=model,
+            max_chunk_chars=max_chunk_chars,
+            retrieval_question=retrieval_question,
+            generation_overrides=generation_for_model,
+            api_context="" if mixed_direct_api_answer else api_context,
+            response_profile=response_profile,
+        ):
+            yield ndjson_event({"type": "token", "token": token})
+        if mixed_direct_api_answer:
+            yield ndjson_event(
+                {
+                    "type": "token",
+                    "token": f"\n\nDatos actuales: {mixed_direct_api_answer}",
+                }
+            )
+        generation_seconds = time.perf_counter() - generation_started_at
+        elapsed_seconds = time.perf_counter() - started_at
+        yield done_event(
+            elapsed_seconds=elapsed_seconds,
+            retrieval_elapsed=retrieval_elapsed,
+            api_elapsed=api_elapsed,
+            generation_seconds=generation_seconds,
+            embedding_model=embedding_model,
+            used_api=bool(api_results),
+        )
+    except Exception as exc:  # noqa: BLE001
+        yield ndjson_event(
+            {
+                "type": "error",
+                "message": str(exc),
+                "elapsed_seconds": time.perf_counter() - started_at,
+            }
+        )
+
+
+def done_event(
+    *,
+    elapsed_seconds: float,
+    retrieval_elapsed: float,
+    api_elapsed: float,
+    generation_seconds: float,
+    embedding_model: str,
+    used_api: bool,
+) -> str:
+    return ndjson_event(
+        {
+            "type": "done",
+            "elapsed_seconds": elapsed_seconds,
+            "retrieval_seconds": retrieval_elapsed,
+            "api_seconds": api_elapsed,
+            "generation_seconds": generation_seconds,
+            "impact": estimate_query_impact(
+                elapsed_seconds=elapsed_seconds,
+                retrieval_seconds=retrieval_elapsed,
+                generation_seconds=generation_seconds,
+                embedding_model=embedding_model,
+                used_api=used_api,
+            ),
+        }
+    )
+
+
+@app.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/index.html", include_in_schema=False)
+async def index_html() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/status", tags=["runtime"])
+async def api_status() -> dict:
+    return runtime_status()
+
+
+@app.get("/api/models", tags=["runtime"])
+async def api_models() -> dict:
+    return model_catalog()
+
+
+@app.post("/api/ask-stream", tags=["rag"])
+async def api_ask_stream(payload: AskRequest) -> StreamingResponse:
+    return StreamingResponse(
+        ask_event_stream(payload),
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Lanza la API/UI web del RAG NBA.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--reload", action="store_true", help="Activa recarga en desarrollo.")
+    return parser.parse_args()
+
+
+def main() -> int:
+    import uvicorn
+
+    args = parse_args()
+    url = f"http://{args.host}:{args.port}"
+    print(f"NBA RAG FastAPI disponible en {url} (backend={resolve_vector_backend()})")
+    if args.reload:
+        uvicorn.run(
+            "ragcore.api:app",
+            host=args.host,
+            port=args.port,
+            reload=True,
+            app_dir=str(PROJECT_ROOT / "src"),
+        )
+    else:
+        uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
