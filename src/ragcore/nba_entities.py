@@ -56,6 +56,27 @@ PLAYER_NAME_STOPWORDS = {
     "tiros",
     "triple",
     "triples",
+    "liga",
+    "playoff",
+    "playoffs",
+    "campeon",
+    "campeón",
+    "campeonato",
+    "finales",
+    "conferencia",
+    "division",
+    "división",
+    "este",
+    "oeste",
+    "equipo",
+    "equipos",
+    "plantilla",
+    "roster",
+    "funcionando",
+    "como",
+    "cómo",
+    "estan",
+    "están",
 }
 FALLBACK_TEAMS = (
     {"id": 1610612737, "full_name": "Atlanta Hawks", "nickname": "Hawks", "city": "Atlanta", "abbreviation": "ATL"},
@@ -255,8 +276,16 @@ def find_team(question: str) -> dict[str, Any] | None:
             str(team.get("nickname", "")).lower(),
             str(team.get("city", "")).lower(),
         }
-        if any(alias and re.search(rf"\b{re.escape(alias)}\b", lowered) for alias in aliases):
-            return team
+        for alias in aliases:
+            if not alias:
+                continue
+            if alias == "la":
+                # Only match "la" if it is capitalized as "LA" in raw_question
+                if not re.search(r"\bLA\b", raw_question):
+                    continue
+            if re.search(rf"\b{re.escape(alias)}\b", lowered):
+                return team
+
         abbreviation = str(team.get("abbreviation", "")).upper()
         if abbreviation and abbreviation not in unsafe_abbreviations:
             if re.search(rf"\b{re.escape(abbreviation)}\b", raw_question, flags=re.IGNORECASE):

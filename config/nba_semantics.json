@@ -11,7 +11,7 @@
     "asistencias", "triples", "porcentaje", "acierto", "roster", "plantilla", "base", "escolta", "alero",
     "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot",
     "mvp", "premio", "award", "lider", "líder", "leaders",
-    "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales"
+    "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales", "funcionando"
   ],
   "policy_terms": [
     "medida", "medidas", "evitar", "impedir", "demasiado poder",
@@ -30,9 +30,9 @@
     "standings": ["clasificacion", "clasificación", "standings", "tabla", "posicion", "posición", "quedo", "quedó", "quedaron", "puesto"],
     "schedule": ["cuando juega", "cuándo juega", "cuando juegan", "cuándo juegan", "proximo partido", "próximo partido", "siguiente partido", "calendario"],
     "scoreboard": ["marcador", "resultado", "score", "hoy", "ayer", "manana", "mañana"],
-    "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado"],
+    "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado", "funcionando"],
     "roster": ["roster", "plantilla"],
-    "position_roster": ["base", "escolta", "alero", "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pivote", "center", "guard", "forward"],
+    "position_roster": ["base", "escolta", "alero", "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot", "center", "guard", "forward"],
     "playoff_picture": ["clasificado", "clasificados", "clasifica", "clasifican", "quien", "quién", "quienes", "quiénes", "equipos"],
     "playoff_start": ["cuando", "cuándo", "empieza", "empiezan", "inicio", "inician"],
     "playoff_progression": ["clasificado", "clasificados", "clasifica", "clasifican", "pasado", "pasan", "avanzo", "avanzó", "avanzan", "llego", "llegó", "llegan", "eliminado", "eliminados"],

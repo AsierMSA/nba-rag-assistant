@@ -17,11 +17,22 @@ def pdf_to_pages_cached(pdf_path_str: str) -> tuple[str, ...]:
 
 
 def pdf_to_pages(pdf_path: Path) -> list[str]:
-    command = ["pdftotext", "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
-    result = subprocess.run(command, capture_output=True, text=True, check=True)
-    raw_text = result.stdout
-    pages = raw_text.split("\f")
-    return [normalize_text(page) for page in pages if normalize_text(page)]
+    import os
+    import shutil
+    pdftotext_path = os.getenv("PDFTOTEXT_BIN") or "pdftotext"
+    if pdftotext_path == "pdftotext" and not shutil.which("pdftotext"):
+        return []
+    try:
+        command = [pdftotext_path, "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
+        # Forzar decodificación en UTF-8 para evitar errores de página de códigos en Windows (cp1252)
+        result = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
+        raw_text = result.stdout
+        if raw_text is None:
+            return []
+        pages = raw_text.split("\f")
+        return [normalize_text(page) for page in pages if normalize_text(page)]
+    except Exception:
+        return []
 
 
 def normalize_text(text: str) -> str:
