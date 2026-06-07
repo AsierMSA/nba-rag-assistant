@@ -15,6 +15,11 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 import rag_core  # noqa: E402
+from ragcore.api import (  # noqa: E402
+    ConversationMessage,
+    contextualize_question,
+    sanitized_conversation_history,
+)
 from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
@@ -57,6 +62,24 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertEqual(generated["keep_alive"], rag_core.OLLAMA_KEEP_ALIVE)
         self.assertNotIn("keep_alive", tags)
+
+    def test_ollama_payload_disables_thinking_for_gemma4_generate(self) -> None:
+        generated = rag_core.prepare_ollama_payload(
+            "/api/generate",
+            {"model": "gemma4:e2b", "prompt": "hola"},
+        )
+        explicit = rag_core.prepare_ollama_payload(
+            "/api/generate",
+            {"model": "gemma4:e2b", "prompt": "hola", "think": True},
+        )
+        embedded = rag_core.prepare_ollama_payload(
+            "/api/embed",
+            {"model": "gemma4:e2b", "input": "hola"},
+        )
+
+        self.assertIs(generated["think"], False)
+        self.assertIs(explicit["think"], True)
+        self.assertNotIn("think", embedded)
 
     def test_ollama_runtime_config_exposes_safe_defaults(self) -> None:
         config = rag_core.ollama_runtime_config()
@@ -685,6 +708,10 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertIn("bge-m3", catalog["embedding_models"])
         self.assertNotIn("bge-m3", catalog["chat_models"])
+        self.assertIn("gemma3:1b", catalog["chat_models"])
+        self.assertEqual(catalog["response_profiles"]["fast"]["model"], "gemma3:1b")
+        self.assertIn("gemma4:e2b", catalog["chat_models"])
+        self.assertEqual(catalog["response_profiles"]["gemma4"]["model"], "gemma4:e2b")
         self.assertEqual(catalog["active_embedding_model"], "bge-m3")
 
     def test_retrieve_context_returns_ranked_context_without_ollama(self) -> None:
@@ -1016,6 +1043,7 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("masa salarial", prompt)
         self.assertIn("concepto preguntado", prompt)
         self.assertIn("no confundas acuerdos historicos", prompt)
+        self.assertIn("conducta concreta", prompt)
 
     def test_answer_prompt_expert_profile_adds_technical_constraints(self) -> None:
         prompt = build_answer_prompt(
@@ -1027,6 +1055,32 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("Perfil Tecnica", prompt)
         self.assertIn("cap hold", prompt)
         self.assertIn("Article/Section", prompt)
+
+    def test_answer_prompt_includes_conversation_as_reference_context_only(self) -> None:
+        prompt = build_answer_prompt(
+            "Pero cual es?",
+            ["[Fuente 1] Conducta grave"],
+            conversation_context="Usuario: Que conducta es la mas grave?\nAsistente: La Seccion 12(a).",
+        )
+
+        self.assertIn("Conversacion reciente de esta sesion", prompt)
+        self.assertIn("solo para entender referencias breves", prompt)
+        self.assertIn("No la trates como fuente", prompt)
+
+    def test_contextualize_question_uses_history_only_for_followups(self) -> None:
+        history = sanitized_conversation_history(
+            [
+                ConversationMessage(role="user", content="Que conducta es la mas grave en el campo?"),
+                ConversationMessage(role="assistant", content="La conducta de la Seccion 12(a)."),
+            ]
+        )
+
+        followup = contextualize_question("Pero cual es?", history)
+        standalone = contextualize_question("Que es el CBA?", history)
+
+        self.assertIn("pregunta previa", followup)
+        self.assertIn("Que conducta es la mas grave", followup)
+        self.assertEqual(standalone, "Que es el CBA?")
 
     def test_retrieve_context_uses_glossary_without_embedding_call(self) -> None:
         old_embed_text = rag_core.embed_text

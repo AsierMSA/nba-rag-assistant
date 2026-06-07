@@ -96,16 +96,18 @@ OLLAMA_LOG = Path(
 DEFAULT_LOCAL_EMBED_MODEL = "nomic-embed-text"
 DEFAULT_EMBED_MODEL = "google:auto-free"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"
+GEMMA3_SMALL_CHAT_MODEL = "gemma3:1b"
+GEMMA4_E2B_CHAT_MODEL = "gemma4:e2b"
 DEFAULT_VECTOR_BACKEND = env_text("RAG_VECTOR_BACKEND", "auto").lower()
 QDRANT_URL_ENV = os.getenv("QDRANT_URL", "").strip()
 QDRANT_URL = QDRANT_URL_ENV or "http://127.0.0.1:6333"
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "").strip() or "nba_chunks"
 SUGGESTED_CHAT_MODELS = (
     DEFAULT_CHAT_MODEL,
-    "qwen2.5:1.5b",
     "llama3.2:3b",
-    "gemma3:1b",
+    GEMMA3_SMALL_CHAT_MODEL,
     "gemma3:4b",
+    GEMMA4_E2B_CHAT_MODEL,
     "deepseek-r1:8b",
 )
 SUGGESTED_EMBED_MODELS = (
@@ -167,7 +169,7 @@ TRANSLATION_GENERATION_OPTIONS = {
 RESPONSE_PROFILES = {
     "fast": {
         "label": "Rapida",
-        "model": "qwen2.5:1.5b",
+        "model": GEMMA3_SMALL_CHAT_MODEL,
         "top_k": 2,
         "max_chunk_chars": 320,
         "num_ctx": 1024,
@@ -208,6 +210,17 @@ RESPONSE_PROFILES = {
         "enable_rerank": False,
         "temperature": 0.03,
         "hint": "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
+    },
+    "gemma4": {
+        "label": "Gemma 4 E2B",
+        "model": GEMMA4_E2B_CHAT_MODEL,
+        "top_k": 4,
+        "max_chunk_chars": 640,
+        "num_ctx": 4096,
+        "num_predict": 420,
+        "enable_rerank": False,
+        "temperature": 0.05,
+        "hint": "Perfil experimental Gemma 4 E2B; mas pesado en disco, pero razonable para probar en 16 GB de RAM.",
     },
 }
 

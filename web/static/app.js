@@ -28,10 +28,11 @@ const composerContainer = document.querySelector(".composer-container");
 // Cumulative water savings for this session (in ml)
 let totalWaterSavedMl = 0;
 let isStreaming = false;
+let conversationHistory = [];
 
 let PROFILE_PRESETS = {
   fast: {
-    model: "qwen2.5:1.5b",
+    model: "gemma3:1b",
     topK: 2,
     maxChunkChars: 320,
     maxPredict: 120,
@@ -70,6 +71,16 @@ let PROFILE_PRESETS = {
     rerank: false,
     hint: "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
   },
+  gemma4: {
+    model: "gemma4:e2b",
+    topK: 4,
+    maxChunkChars: 640,
+    maxPredict: 420,
+    numCtx: 4096,
+    temperature: 0.05,
+    rerank: false,
+    hint: "Perfil experimental Gemma 4 E2B; más pesado en disco, pero razonable para probar en 16 GB de RAM.",
+  },
 };
 
 function activeProfile() {
@@ -82,6 +93,7 @@ function syncProfiles(profiles = {}) {
     normal: "Normal",
     precise: "Precisa",
     expert: "Técnica",
+    gemma4: "Gemma 4 E2B",
   };
   for (const [key, value] of Object.entries(profiles)) {
     PROFILE_PRESETS[key] = {
@@ -281,6 +293,26 @@ function clearThinking(body) {
   if (contentWrap) {
     contentWrap.querySelectorAll(".shimmer-loader").forEach((loader) => loader.remove());
   }
+}
+
+function compactConversationText(text, maxChars = 900) {
+  return String(text || "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+}
+
+function recentConversationForPayload() {
+  return conversationHistory.slice(-6).map((message) => ({
+    role: message.role,
+    content: compactConversationText(message.content),
+  })).filter((message) => message.content);
+}
+
+function rememberConversation(question, answer) {
+  const cleanQuestion = compactConversationText(question);
+  const cleanAnswer = compactConversationText(answer);
+  if (!cleanQuestion || !cleanAnswer) return;
+  conversationHistory.push({ role: "user", content: cleanQuestion });
+  conversationHistory.push({ role: "assistant", content: cleanAnswer });
+  conversationHistory = conversationHistory.slice(-12);
 }
 
 function setBusy(isBusy) {
@@ -719,6 +751,7 @@ function payloadFor(question) {
   const profile = activeProfile();
   return {
     question,
+    conversationHistory: recentConversationForPayload(),
     mode: modeSelect.value,
     responseProfile: profileSelect.value,
     source: sourceSelect.value,
@@ -767,6 +800,7 @@ async function ask(question) {
     let buffer = "";
     let answer = "";
     let currentMeta = { contexts: [], api_results: [] };
+    let requestFailed = false;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -795,6 +829,7 @@ async function ask(question) {
           }
           scrollChatToBottom();
         } else if (event.type === "error") {
+          requestFailed = true;
           clearThinking(assistantBody);
           assistantBody.parentElement.classList.add("error");
           assistantBody.textContent = event.message;
@@ -812,6 +847,9 @@ async function ask(question) {
             event,
             currentMeta.api_results ?? [],
           );
+          if (!requestFailed && event.generation_seconds !== 0 && modeSelect.value !== "context") {
+            rememberConversation(question, answer);
+          }
         }
       }
     }
@@ -853,6 +891,7 @@ questionInput.addEventListener("input", () => {
 
 clearButton.addEventListener("click", () => {
   chatLog.replaceChildren();
+  conversationHistory = [];
   sourceRail.replaceChildren();
   if (sourceContainer) sourceContainer.style.display = "none";
   const waterCounter = document.getElementById("waterCounter");

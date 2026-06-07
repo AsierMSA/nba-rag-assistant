@@ -159,7 +159,10 @@ Notas de carpetas:
 - Docker y Docker Compose para el despliegue reproducible.
 - Ollama en `http://127.0.0.1:11434`.
 - Modelos de chat recomendados en Ollama:
-  `qwen2.5:3b-instruct`, `qwen2.5:1.5b`, `gemma3:4b`.
+  `qwen2.5:3b-instruct`, `gemma3:1b`, `gemma3:4b` y `gemma4:e2b`.
+  `gemma3:4b` es el equilibrio recomendado para el perfil normal y `gemma3:1b`
+  queda como alternativa rápida y ligera. `gemma4:e2b` queda como perfil
+  experimental para comparar Gemma 4 en equipos con 16 GB de RAM.
 - Modelo de embeddings local opcional:
   `bge-m3`, `mxbai-embed-large`, `snowflake-arctic-embed` o `nomic-embed-text`.
 - `GEMINI_API_KEY` para embeddings remotos de Gemini, recomendado por calidad y
@@ -178,8 +181,9 @@ Modelos Ollama sugeridos:
 
 ```bash
 ollama pull qwen2.5:3b-instruct
-ollama pull qwen2.5:1.5b
+ollama pull gemma3:1b
 ollama pull gemma3:4b
+ollama pull gemma4:e2b
 ollama pull nomic-embed-text
 ```
 
@@ -242,8 +246,9 @@ Y descarga modelos dentro del contenedor:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
-docker compose exec ollama ollama pull qwen2.5:1.5b
+docker compose exec ollama ollama pull gemma3:1b
 docker compose exec ollama ollama pull gemma3:4b
+docker compose exec ollama ollama pull gemma4:e2b
 ```
 
 Indexar PDFs en el Qdrant de Compose:
@@ -398,7 +403,10 @@ Modelo, perfil y streaming:
 
 ```bash
 python scripts/ask_docs.py "Explica first apron y second apron" --model gemma3:4b
+python scripts/ask_docs.py "Que es traveling?" --model gemma3:1b
+python scripts/ask_docs.py "Compara salary cap, first apron y second apron" --model gemma4:e2b
 python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --profile precise
+python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --profile gemma4
 python scripts/ask_docs.py "Que es traveling?" --no-stream
 ```
 
@@ -418,6 +426,7 @@ Perfiles disponibles:
 - `precise`: más contexto para comparaciones o preguntas legales.
 - `expert`: más contexto y tono técnico para salary cap, aprons, excepciones,
   RFA, Bird rights o reglas por secciones.
+- `gemma4`: perfil experimental con `gemma4:e2b` para comparar Gemma 4 local.
 
 ## UI web
 

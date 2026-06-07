@@ -293,10 +293,17 @@ def generation_options(overrides: dict | None = None) -> dict:
     return options
 
 
+def model_needs_thinking_disabled(model: str) -> bool:
+    normalized = normalize_model_identity(model)
+    return normalized.startswith("gemma4:")
+
+
 def prepare_ollama_payload(path: str, payload: dict) -> dict:
     prepared = dict(payload)
     if path in {"/api/generate", "/api/embed"} and OLLAMA_KEEP_ALIVE:
         prepared.setdefault("keep_alive", OLLAMA_KEEP_ALIVE)
+    if path == "/api/generate" and model_needs_thinking_disabled(str(prepared.get("model") or "")):
+        prepared.setdefault("think", False)
     return prepared
 
 
@@ -858,11 +865,12 @@ def answer_with_context(
     generation_overrides: dict | None = None,
     api_context: str = "",
     response_profile: str = "normal",
+    conversation_context: str = "",
 ) -> str:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
         context_blocks.append(
-            f"[Fuente {idx}] {chunk.source_file}, paginas {chunk.page_start}-{chunk.page_end}\n"
+            f"[Fuente {idx}]\n"
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
@@ -872,6 +880,7 @@ def answer_with_context(
         retrieval_question,
         api_context=api_context,
         response_profile=response_profile,
+        conversation_context=conversation_context,
     )
     data = ollama_request(
         "/api/generate",
@@ -898,11 +907,12 @@ def answer_with_context_stream(
     generation_overrides: dict | None = None,
     api_context: str = "",
     response_profile: str = "normal",
+    conversation_context: str = "",
 ) -> Iterator[str]:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
         context_blocks.append(
-            f"[Fuente {idx}] {chunk.source_file}, paginas {chunk.page_start}-{chunk.page_end}\n"
+            f"[Fuente {idx}]\n"
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
@@ -912,6 +922,7 @@ def answer_with_context_stream(
         retrieval_question,
         api_context=api_context,
         response_profile=response_profile,
+        conversation_context=conversation_context,
     )
     answer_parts = []
     for payload in ollama_stream(
@@ -962,6 +973,7 @@ def build_answer_prompt(
     retrieval_question: str | None = None,
     api_context: str = "",
     response_profile: str = "normal",
+    conversation_context: str = "",
 ) -> str:
     language_instruction = (
         "Responde en espanol. "
@@ -988,6 +1000,16 @@ def build_answer_prompt(
             "o estadísticas actuales. No los cites como PDF; si los mencionas, usa la etiqueta "
             "[NBA API N]."
         )
+    recent_conversation = conversation_context.strip()
+    conversation_block = ""
+    if recent_conversation:
+        conversation_block = (
+            "\n\nConversacion reciente de esta sesion:\n\n"
+            f"{recent_conversation}\n\n"
+            "Usa esta conversacion solo para entender referencias breves como 'eso', "
+            "'cual', 'la anterior' o 'segun lo dicho'. No la trates como fuente: "
+            "las afirmaciones normativas deben apoyarse en Contexto documental o NBA Stats API."
+        )
     profile_instruction = response_profile_instruction(response_profile)
     return (
         "Eres un experto en reglas NBA, CBA y datos estadísticos NBA. Responde usando SOLO el contexto proporcionado.\n"
@@ -1004,6 +1026,8 @@ def build_answer_prompt(
         "Explica la idea directamente y coloca la cita al final de la frase o parrafo.\n"
         "- Si la pregunta pide 'a que se refiere X con Y' o 'que significa Y', responde Y directamente; "
         "no cambies el foco al documento completo.\n"
+        "- Si la pregunta de seguimiento pide 'cual es' o 'cual conducta', identifica el concepto o conducta concreta "
+        "si aparece en las fuentes; no contestes solo con un numero de articulo, seccion o pagina.\n"
         "- Responde solo al concepto preguntado; menciona conceptos vecinos solo si son necesarios para definirlo o compararlo.\n"
         "- Si la pregunta es directa, usa maximo 2 frases. Si es comparacion, usa vinetas compactas.\n"
         "- No repitas la misma traduccion o idea con otras palabras.\n"
@@ -1023,7 +1047,8 @@ def build_answer_prompt(
         "Trata equivalentes espanol/ingles como el mismo concepto. Prioriza PDFs sobre glosario cuando se pregunte por documentos.\n\n"
         f"{normalization_note}{equivalence_note}"
         f"Contexto documental:\n\n{context_prefix}{static_context or 'Sin fuentes documentales recuperadas.'}"
-        f"{live_context_block}\n\n"
+        f"{live_context_block}"
+        f"{conversation_block}\n\n"
         f"Pregunta original: {question}\n"
         f"Pregunta normalizada: {retrieval_question or question}"
     )
@@ -1046,6 +1071,11 @@ def response_profile_instruction(response_profile: str) -> str:
             "restricted/free agency, Rule/Section o Article/Section si aparecen en el contexto.\n"
             "- En modo tecnico, separa regla base, excepciones/condiciones y efecto practico si el contexto lo permite. "
             "Si falta una cifra, threshold o condicion exacta, dilo en vez de inferirla.\n"
+        )
+    if normalized == "gemma4":
+        return (
+            "- Perfil Gemma 4 E2B: da una respuesta clara y bien estructurada, con detalle suficiente "
+            "pero sin alargar si el contexto ya responde la pregunta. No anadas datos externos si no aparecen en las fuentes o en NBA Stats.\n"
         )
     return (
         "- Perfil Normal: equilibra claridad y detalle, con una respuesta suficiente para uso diario.\n"

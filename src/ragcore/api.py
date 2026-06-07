@@ -48,14 +48,24 @@ from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE
 WEB_DIR = PROJECT_ROOT / "web"
 
 STATUS_CACHE_SECONDS = 3.0
+MAX_CONVERSATION_MESSAGES = 6
+MAX_CONVERSATION_CHARS = 900
 _STATUS_CACHE: tuple[float, dict] | None = None
 _MANAGED_QDRANT: ManagedQdrant | None = None
+
+
+class ConversationMessage(BaseModel):
+    """Turno breve de conversacion enviado por la UI para resolver referencias."""
+
+    role: str = Field(default="", max_length=20)
+    content: str = Field(default="", max_length=3000)
 
 
 class AskRequest(BaseModel):
     """Payload validado automaticamente por FastAPI/Pydantic."""
 
     question: str = Field(default="", min_length=0, max_length=4000)
+    conversation_history: list[ConversationMessage] = Field(default_factory=list, alias="conversationHistory")
     mode: str = Field(default="answer")
     response_profile: str = Field(default="normal", alias="responseProfile")
     source: str = Field(default="auto")
@@ -269,6 +279,77 @@ def document_focus_question(question: str) -> str:
     return ". ".join(doc_parts) if doc_parts else question
 
 
+def sanitized_conversation_history(messages: list[ConversationMessage]) -> list[dict[str, str]]:
+    cleaned: list[dict[str, str]] = []
+    for message in messages[-MAX_CONVERSATION_MESSAGES:]:
+        role = message.role.strip().lower()
+        if role not in {"user", "assistant"}:
+            continue
+        content = " ".join(message.content.strip().split())
+        if not content:
+            continue
+        cleaned.append({"role": role, "content": content[:MAX_CONVERSATION_CHARS]})
+    return cleaned
+
+
+def conversation_context_text(messages: list[dict[str, str]]) -> str:
+    lines = []
+    for message in messages:
+        label = "Usuario" if message["role"] == "user" else "Asistente"
+        lines.append(f"{label}: {message['content']}")
+    return "\n".join(lines)
+
+
+def is_followup_question(question: str) -> bool:
+    normalized = normalize_query(question).strip()
+    if not normalized:
+        return False
+    tokens = normalized.split()
+    if normalized.startswith(("pero ", "y ", "entonces ", "segun eso", "segun lo anterior")):
+        return True
+    followup_terms = (
+        "cual es",
+        "cuál es",
+        "cuales son",
+        "cuáles son",
+        "eso",
+        "esa",
+        "ese",
+        "esta",
+        "este",
+        "lo anterior",
+        "la anterior",
+        "la mas grave",
+        "la más grave",
+        "que conducta",
+        "qué conducta",
+    )
+    if any(term in normalized for term in followup_terms):
+        return True
+    definition_starters = ("que es ", "qué es ", "que son ", "qué son ", "what is ", "define ")
+    if normalized.startswith(definition_starters):
+        return False
+    return len(tokens) <= 4 and normalized.endswith("?")
+
+
+def contextualize_question(question: str, messages: list[dict[str, str]]) -> str:
+    if not messages or not is_followup_question(question):
+        return question
+
+    last_user = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
+    last_assistant = next((msg["content"] for msg in reversed(messages) if msg["role"] == "assistant"), "")
+    if not last_user and not last_assistant:
+        return question
+
+    context_parts = []
+    if last_user:
+        context_parts.append(f"pregunta previa: {last_user}")
+    if last_assistant:
+        context_parts.append(f"respuesta previa: {last_assistant}")
+    context = "; ".join(context_parts)
+    return f"{question} Contexto conversacional para resolver la referencia: {context}"
+
+
 def ndjson_event(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False) + "\n"
 
@@ -280,6 +361,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
         question = payload.question.strip()
         if not question:
             raise RagError("Escribe una pregunta antes de consultar.")
+        conversation_history = sanitized_conversation_history(payload.conversation_history)
+        conversation_context = conversation_context_text(conversation_history)
+        effective_question = contextualize_question(question, conversation_history)
 
         mode = payload.mode.strip() or "answer"
         response_profile = payload.response_profile.strip() or "normal"
@@ -327,22 +411,22 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             extra_kwargs["mmr_lambda"] = float(payload.mmr_lambda)
 
         api_started_at = time.perf_counter()
-        api_results = maybe_fetch_nba_api(question)
+        api_results = maybe_fetch_nba_api(effective_question)
         api_elapsed = time.perf_counter() - api_started_at
         api_context = nba_api_results_to_prompt(api_results)
         api_payload = nba_api_results_to_dict(api_results)
         use_document_retrieval = should_retrieve_documents(
-            question,
+            effective_question,
             mode,
             bool(api_results),
         )
-        doc_question = document_focus_question(question) if use_document_retrieval and api_results else question
+        doc_question = document_focus_question(effective_question) if use_document_retrieval and api_results else effective_question
 
         retrieval_started_at = time.perf_counter()
         if not use_document_retrieval:
             contexts = []
             source_preference = "nba-api"
-            retrieval_question = question
+            retrieval_question = effective_question
             total_chunks = 0
         elif mode == "compare":
             first = retrieve_context(
@@ -389,6 +473,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 "mode": mode,
                 "response_profile": response_profile,
                 "source_preference": source_preference,
+                "original_question": question,
+                "effective_question": effective_question,
+                "conversation_used": effective_question != question,
                 "retrieval_question": retrieval_question,
                 "total_chunks": total_chunks,
                 "retrieval_seconds": retrieval_elapsed,
@@ -415,7 +502,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             )
             return
 
-        direct_api_answer = deterministic_api_answer(question, api_results)
+        direct_api_answer = deterministic_api_answer(effective_question, api_results)
         if direct_api_answer and not contexts:
             generation_started_at = time.perf_counter()
             yield ndjson_event({"type": "token", "token": direct_api_answer})
@@ -448,6 +535,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             generation_overrides=generation_for_model,
             api_context="" if mixed_direct_api_answer else api_context,
             response_profile=response_profile,
+            conversation_context=conversation_context,
         ):
             yield ndjson_event({"type": "token", "token": token})
         if mixed_direct_api_answer:

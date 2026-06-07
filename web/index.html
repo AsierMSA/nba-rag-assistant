@@ -42,6 +42,7 @@
               <option value="normal" selected>Normal</option>
               <option value="precise">Precisa</option>
               <option value="expert">Técnica</option>
+              <option value="gemma4">Gemma 4 E2B</option>
             </select>
             <p id="profileHint">Equilibrio entre precisión y detalle.</p>
           </div>
@@ -68,9 +69,10 @@
         <div class="control-group">
           <label for="modelInput">Modelo LLM Chat</label>
           <select id="modelInput">
-            <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
+            <option value="gemma3:1b">gemma3:1b</option>
             <option value="qwen2.5:3b-instruct">qwen2.5:3b-instruct</option>
             <option value="gemma3:4b">gemma3:4b</option>
+            <option value="gemma4:e2b">gemma4:e2b</option>
           </select>
         </div>
 
@@ -211,6 +213,6 @@
         </div>
       </section>
     </main>
-    <script src="/static/app.js?v=20260525-layout1" defer></script>
+    <script src="/static/app.js?v=20260607-session-memory" defer></script>
   </body>
 </html>
