@@ -96,6 +96,13 @@ def answer_failures(answer: str, case: dict, source_count: int) -> list[str]:
         term_text = str(term).strip()
         if term_text and term_text.lower() not in lowered:
             failures.append(f"respuesta sin termino esperado '{term_text}'")
+    for group in case.get("must_answer_any_terms") or []:
+        options = [str(term).strip() for term in group if str(term).strip()]
+        if options and not any(option.lower() in lowered for option in options):
+            failures.append(
+                "respuesta sin ninguno de los terminos esperados "
+                f"{options}"
+            )
     for term in case.get("forbidden_answer_terms") or []:
         term_text = str(term).strip()
         if term_text and term_text.lower() in lowered:

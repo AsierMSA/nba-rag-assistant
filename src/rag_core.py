@@ -1021,6 +1021,8 @@ def build_answer_prompt(
         "- En el CBA, no confundas acuerdos historicos definidos en Article I con el acuerdo vigente. "
         "Si el contexto dice que '2017 CBA' fue efectivo de 2017 a 2023 y que 'Agreement' es el acuerdo "
         "entered into as of June 28, 2023, el acuerdo actual del documento es ese 'Agreement', no el 2017 CBA.\n"
+        "- Si preguntan si el CBA esta vigente, no infieras fecha de expiracion a partir de Salary Cap Years "
+        "u otros importes. Di solo lo que aparece en el contexto sobre el 2017 CBA y el Agreement de June 28, 2023.\n"
         "- Empieza por la respuesta, no por una lista de fuentes.\n"
         "- No escribas frases del tipo '[Fuente 1] define...' o '[Fuente 2] especifica...'. "
         "Explica la idea directamente y coloca la cita al final de la frase o parrafo.\n"

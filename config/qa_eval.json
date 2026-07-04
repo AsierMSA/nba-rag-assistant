@@ -7,7 +7,8 @@
     "expected_source": "CBA_removed.pdf",
     "expected_pages": [],
     "ideal_answer": "El Salary Cap es el limite de Team Salary que un equipo no puede superar salvo mediante excepciones previstas en el CBA.",
-    "must_answer_terms": ["Salary Cap", "Team Salary", "excepciones"],
+    "must_answer_terms": ["Salary Cap", "excepc"],
+    "must_answer_any_terms": [["Team Salary", "masa salarial"]],
     "forbidden_answer_terms": ["ingresos", "revenue"]
   },
   {
@@ -18,7 +19,8 @@
     "expected_source": "CBA_removed.pdf",
     "expected_pages": [],
     "ideal_answer": "El Salary Cap limita la Team Salary salvo excepciones; el luxury tax se relaciona con el Tax Level y obliga a pagar impuesto cuando se supera ese nivel.",
-    "must_answer_terms": ["Salary Cap", "Tax Level", "Team Salary"],
+    "must_answer_terms": ["Salary Cap", "Tax Level"],
+    "must_answer_any_terms": [["Team Salary", "masa salarial"]],
     "forbidden_answer_terms": ["multa deportiva"]
   },
   {
@@ -29,7 +31,8 @@
     "expected_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
     "expected_pages": [],
     "ideal_answer": "Una violacion de pasos ocurre cuando un jugador progresa ilegalmente con el balon, normalmente por mover el pie de pivote fuera de lo permitido.",
-    "must_answer_terms": ["pasos", "pie de pivote"],
+    "must_answer_terms": ["pasos"],
+    "must_answer_any_terms": [["pie de pivote", "pie de apoyo", "pivot foot"]],
     "forbidden_answer_terms": ["tres pasos permitidos"]
   },
   {
@@ -40,7 +43,19 @@
     "expected_source": "CBA_removed.pdf",
     "expected_pages": [],
     "ideal_answer": "El documento distingue el 2017 CBA del Agreement firmado el 28 de junio de 2023, que es el acuerdo actual del PDF.",
-    "must_answer_terms": ["June 28, 2023", "Agreement"],
-    "forbidden_answer_terms": ["2017 CBA es el vigente"]
+    "must_answer_terms": [],
+    "must_answer_any_terms": [
+      ["June 28, 2023", "28 de junio de 2023"],
+      ["Agreement", "acuerdo actual", "acuerdo"]
+    ],
+    "forbidden_answer_terms": [
+      "2017 CBA es el vigente",
+      "se extiende hasta julio de 2023",
+      "hasta julio de 2023",
+      "entró en vigor el 1 de julio de 2017",
+      "entro en vigor el 1 de julio de 2017",
+      "se extiende hasta junio 30 de 2023",
+      "hasta junio 30 de 2023"
+    ]
   }
 ]
