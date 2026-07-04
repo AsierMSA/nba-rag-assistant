@@ -65,6 +65,17 @@ Para QA se usan los casos de `config/qa_eval.json`.
 - Terminos prohibidos para detectar errores conocidos.
 - Presencia de citas `[Fuente N]` dentro del rango de fuentes recuperadas.
 
+Para determinismo/repetibilidad se repiten las mismas preguntas en ejecuciones
+independientes, sin historial conversacional, usando `scripts/evaluate_determinism.py`.
+La prueba distingue entre estabilidad del contexto recuperado y estabilidad de la
+respuesta generada, porque los LLM no garantizan salidas textualmente identicas
+aunque reciban el mismo prompt.
+
+- Contextos distintos por pregunta: variacion del top-k recuperado.
+- Respuestas distintas por pregunta: variacion textual de la salida del LLM.
+- Similitud textual minima: menor similitud par-a-par entre respuestas repetidas.
+- Ejecuciones OK: porcentaje de respuestas que siguen cumpliendo los checks QA.
+
 ## Resultados
 
 ### Retrieval RAG con Qdrant + Gemini
@@ -146,6 +157,45 @@ Casos fallidos:
 
 Observacion cualitativa: en ejecuciones previas se detecto tambien una alucinacion en la pregunta sobre vigencia del CBA, donde el modelo mezclaba el `2017 CBA` con el `Agreement` de 2023. Se endurecio el prompt y el benchmark para detectar esa confusion.
 
+### Determinismo observado del RAG
+
+Comando:
+
+```bash
+.venv/bin/python scripts/evaluate_determinism.py --vector-backend qdrant --model gemma3:4b --profile precise --runs 3 --request-delay 0
+```
+
+Resultado observado:
+
+- Ejecuciones OK: 8/12, 66.7%.
+- Preguntas con mismo contexto recuperado: 4/4, 100.0%.
+- Preguntas con respuesta textual identica: 0/4, 0.0%.
+- Similitud textual minima media: 0.559.
+- Latencia media por ejecucion: 15.72 s.
+
+Detalle por caso:
+
+- `salary_cap_definition`: contexto identico en las 3 ejecuciones y 3/3 respuestas OK.
+- `luxury_tax_vs_salary_cap`: contexto identico en las 3 ejecuciones y 3/3 respuestas OK.
+- `traveling_rule`: contexto identico en las 3 ejecuciones, pero 0/3 respuestas OK por omitir la referencia esperada al pie de pivote/pivot foot.
+- `current_cba`: contexto identico en las 3 ejecuciones y 2/3 respuestas OK; una respuesta volvio a mezclar el 2017 CBA con la vigencia del Agreement de 2023.
+
+Interpretacion: la parte RAG estricta es muy repetible en esta prueba. Para la
+misma pregunta, el sistema recupero exactamente el mismo conjunto de fuentes en
+todos los casos, lo que indica que el indexado, Qdrant, la normalizacion de
+consulta y el ranking son estables en el entorno local evaluado. La variacion
+aparece en la etapa generativa: `gemma3:4b`, aun con el perfil `precise` y
+temperatura baja (`0.05`), no produce respuestas textualmente identicas y puede
+omitir algun termino clave o reformular de forma imprecisa.
+
+Esto no invalida el sistema: confirma una propiedad esperable de los LLM. El
+resultado positivo para el TFM es que el componente de recuperacion se comporta
+de forma determinista en la muestra, y que los errores residuales estan
+localizados en la generacion. Para reducir la variabilidad se podria fijar
+temperatura `0.0`, usar un modelo mas fuerte, aumentar el numero de repeticiones
+del benchmark, anadir una etapa de validacion posterior o devolver una respuesta
+regenerada cuando falten terminos/citas obligatorias.
+
 ### Planner NBA vivo
 
 Comando:
@@ -165,5 +215,7 @@ Resultado:
 ## Conclusion
 
 El componente de recuperacion RAG es muy bueno en el benchmark local: 100% de pass rate estricto, `Hit@k=1.0`, `Context Recall=1.0`, `MRR=1.0` y `nDCG=0.996`. Frente a la baseline lexical, Qdrant + Gemini mejora claramente la cobertura semantica, pasando de 62.5% a 100% en los casos estrictos.
+
+La prueba de determinismo refuerza esta conclusion: al repetir las mismas preguntas en ejecuciones independientes, el contexto recuperado fue el mismo en 4/4 casos. Por tanto, el RAG es estable en la recuperacion; lo no determinista se concentra en la formulacion final del LLM, que no siempre produce salidas identicas ni igualmente completas.
 
 El punto debil actual no esta en el retrieval, sino en la generacion local end-to-end. Con `gemma3:4b` el QA completo alcanza 50% en el conjunto estricto actual, debido a truncamientos y formulaciones imprecisas. Para el TFM conviene presentar el sistema como un RAG con recuperacion documental robusta y una generacion local funcional pero todavia mejorable. La mejora prioritaria seria sustituir o reforzar el generador, usar un reranker/validador de respuesta, o anadir una etapa de verificacion de faithfulness antes de devolver la respuesta.

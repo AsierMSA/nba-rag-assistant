@@ -615,6 +615,12 @@ python scripts/evaluate_answers.py --retrieval-only
 python scripts/evaluate_answers.py --profile precise --model gemma3:4b
 ```
 
+Repetibilidad/determinismo observado del RAG:
+
+```bash
+python scripts/evaluate_determinism.py --vector-backend qdrant --profile precise --model gemma3:4b --runs 3
+```
+
 Planner NBA:
 
 ```bash
