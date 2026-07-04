@@ -90,7 +90,9 @@ nba-rag-assistant/
 │   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
 │   └── tfm/
 │       ├── EXPLICACION_TFM.md
+│       ├── evaluacion_rag.md
 │       ├── guia_presentacion_tfm.md
+│       ├── mejoras_futuras.md
 │       └── speech.txt
 ├── scripts/
 │   ├── ask_docs.py

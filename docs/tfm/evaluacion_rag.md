@@ -219,3 +219,8 @@ El componente de recuperacion RAG es muy bueno en el benchmark local: 100% de pa
 La prueba de determinismo refuerza esta conclusion: al repetir las mismas preguntas en ejecuciones independientes, el contexto recuperado fue el mismo en 4/4 casos. Por tanto, el RAG es estable en la recuperacion; lo no determinista se concentra en la formulacion final del LLM, que no siempre produce salidas identicas ni igualmente completas.
 
 El punto debil actual no esta en el retrieval, sino en la generacion local end-to-end. Con `gemma3:4b` el QA completo alcanza 50% en el conjunto estricto actual, debido a truncamientos y formulaciones imprecisas. Para el TFM conviene presentar el sistema como un RAG con recuperacion documental robusta y una generacion local funcional pero todavia mejorable. La mejora prioritaria seria sustituir o reforzar el generador, usar un reranker/validador de respuesta, o anadir una etapa de verificacion de faithfulness antes de devolver la respuesta.
+
+Las lineas de trabajo futuro se detallan en `docs/tfm/mejoras_futuras.md`, con
+prioridad en generacion, validacion de respuestas, ampliacion de la evaluacion,
+reranking, versionado de fuentes, observabilidad y mejoras de experiencia de
+usuario.
