@@ -652,8 +652,8 @@ def retrieve_context(
         raise RagError("top_k debe ser mayor que cero.")
     if max_chunk_chars <= 0:
         raise RagError("max_chunk_chars debe ser mayor que cero.")
-    if source not in {"auto", "rules", "cba"}:
-        raise RagError("source debe ser auto, rules o cba.")
+    if source not in {"auto", "rules", "cba", "user"}:
+        raise RagError("source debe ser auto, rules, cba o user.")
     if not (0.0 <= mmr_lambda <= 1.0):
         raise RagError("mmr_lambda debe estar entre 0.0 y 1.0.")
     if preselect_candidates <= 0:
@@ -670,11 +670,13 @@ def retrieve_context(
     resolved_backend = resolve_vector_backend(vector_backend)
     source_preference = detect_source_preference(question) if source == "auto" else source
     retrieval_question = build_retrieval_query(question, source_preference)
-    definition_context = find_definition_context(
-        question=question,
-        source_preference=source_preference,
-        max_chars=max(max_chunk_chars * 2, 700),
-    )
+    definition_context = None
+    if source_preference != "user":
+        definition_context = find_definition_context(
+            question=question,
+            source_preference=source_preference,
+            max_chars=max(max_chunk_chars * 2, 700),
+        )
     target = extract_definition_target(question)
     target_variants = definition_target_variants(target, source_preference) if target else []
     if (
@@ -722,7 +724,7 @@ def retrieve_context(
         model=resolved_embedding_model,
     )
     hybrid_fts_candidates = []
-    if enable_hybrid_retrieval and fts_candidates > 0:
+    if enable_hybrid_retrieval and fts_candidates > 0 and source_preference != "user":
         hybrid_fts_candidates = search_chunks_fts(
             retrieval_question,
             limit=fts_candidates,
@@ -1456,6 +1458,9 @@ def source_matches(chunk: ChunkRecord, source_preference: str | None) -> bool:
         return "playing-rules" in chunk.source_file.lower() or "rules" in chunk.source_file.lower()
     if source_preference == "cba":
         return "cba" in chunk.source_file.lower()
+    if source_preference == "user":
+        lowered = chunk.source_file.lower()
+        return lowered.startswith("user/") or lowered.startswith("uploads/")
     return True
 
 

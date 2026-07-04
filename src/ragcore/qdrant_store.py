@@ -256,7 +256,7 @@ def qdrant_search_candidates(
             match=qmodels.MatchValue(value=normalize_model_identity(embedding_model)),
         )
     ]
-    if source_preference in {"rules", "cba"}:
+    if source_preference in {"rules", "cba", "user"}:
         must.append(
             qmodels.FieldCondition(
                 key="source_kind",

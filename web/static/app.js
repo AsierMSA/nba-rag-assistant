@@ -15,6 +15,10 @@ const chunkInput = document.querySelector("#chunkInput");
 const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
 const rerankInput = document.querySelector("#rerankInput");
+const uploadForm = document.querySelector("#uploadForm");
+const documentInput = document.querySelector("#documentInput");
+const uploadButton = document.querySelector("#uploadButton");
+const uploadStatus = document.querySelector("#uploadStatus");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
 
@@ -318,6 +322,11 @@ function rememberConversation(question, answer) {
 function setBusy(isBusy) {
   sendButton.disabled = isBusy;
   questionInput.disabled = isBusy;
+}
+
+function setUploadBusy(isBusy) {
+  if (uploadButton) uploadButton.disabled = isBusy;
+  if (documentInput) documentInput.disabled = isBusy;
 }
 
 function renderApiResults(apiResults = []) {
@@ -697,9 +706,10 @@ function renderStatus(data) {
     for (const source of sourceRows) {
       const row = document.createElement("div");
       row.className = "source-chip-compact";
+      const label = source.source_kind === "user" ? "Propio" : `${source.chunks} chunks`;
       row.innerHTML = `
         <strong>${source.source_file}</strong>
-        <span>${source.chunks} chunks</span>
+        <span>${label}</span>
       `;
       indexStats.appendChild(row);
     }
@@ -767,12 +777,53 @@ function payloadFor(question) {
 }
 
 function updateMeta(meta) {
-  const source = meta.source_preference || "auto";
+  const sourceLabels = {
+    user: "documentos subidos",
+    rules: "reglas",
+    cba: "CBA",
+    "rules+cba": "reglas+CBA",
+  };
+  const source = sourceLabels[meta.source_preference] || meta.source_preference || "auto";
   const model = meta.model ? ` · ${meta.model}` : "";
   const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
   const retrieval = meta.retrieval_seconds != null ? ` · búsqueda ${formatDuration(meta.retrieval_seconds)}` : "";
   retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
   renderSources(meta.contexts ?? [], meta.api_results ?? []);
+}
+
+async function uploadDocument() {
+  const file = documentInput?.files?.[0];
+  if (!file) {
+    if (uploadStatus) uploadStatus.textContent = "Selecciona un PDF, TXT o Markdown.";
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("embedding_model", embeddingInput.value.trim() || "google:auto-free");
+  setUploadBusy(true);
+  if (uploadStatus) uploadStatus.textContent = "Indexando en Qdrant...";
+
+  try {
+    const response = await fetch("/api/documents/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "No se pudo subir el documento.");
+    }
+    const doc = data.document || {};
+    if (uploadStatus) {
+      uploadStatus.textContent = `${doc.filename || file.name}: ${doc.chunks || 0} chunks indexados.`;
+    }
+    sourceSelect.value = "user";
+    await loadStatus();
+  } catch (error) {
+    if (uploadStatus) uploadStatus.textContent = error.message;
+  } finally {
+    setUploadBusy(false);
+  }
 }
 
 async function ask(question) {
@@ -913,6 +964,13 @@ themeToggle.addEventListener("click", () => {
   localStorage.setItem("rag-theme", nextTheme);
   applyTheme(nextTheme);
 });
+
+if (uploadForm) {
+  uploadForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    uploadDocument();
+  });
+}
 
 // Sidebar Toggle Click
 if (sidebarToggle) {

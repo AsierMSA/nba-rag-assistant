@@ -63,7 +63,17 @@
             <option value="auto">Auto</option>
             <option value="rules">Reglas</option>
             <option value="cba">CBA</option>
+            <option value="user">Documentos subidos</option>
           </select>
+        </div>
+
+        <div class="upload-panel">
+          <h2>Documentos propios</h2>
+          <form id="uploadForm" class="upload-form">
+            <input id="documentInput" type="file" accept=".pdf,.txt,.md,.markdown">
+            <button id="uploadButton" type="submit">Subir a Qdrant</button>
+          </form>
+          <p id="uploadStatus">PDF, TXT o Markdown. Se consultan desde la fuente Documentos subidos.</p>
         </div>
 
         <div class="control-group">

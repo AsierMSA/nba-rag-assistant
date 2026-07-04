@@ -258,6 +258,61 @@ body {
   color: var(--muted);
 }
 
+.upload-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--field);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.upload-panel h2 {
+  font-family: var(--font-family-title);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0;
+  letter-spacing: 0.5px;
+}
+
+.upload-form {
+  display: grid;
+  gap: 8px;
+}
+
+.upload-form input[type="file"] {
+  height: auto;
+  min-height: 38px;
+  padding: 8px;
+  font-size: 12px;
+}
+
+.upload-form button {
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.upload-form button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.upload-panel p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+
 select,
 input {
   width: 100%;
