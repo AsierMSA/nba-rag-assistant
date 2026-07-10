@@ -980,6 +980,7 @@ async function ask(question) {
         } else if (event.type === "error") {
           requestFailed = true;
           clearThinking(assistantBody);
+          retrievalLine.textContent = "Consulta no completada";
           assistantBody.messageArticle?.classList.add("error");
           assistantBody.textContent = friendlyError(event.message);
           renderAnswerFooter(
@@ -1015,6 +1016,7 @@ async function ask(question) {
     } else {
       assistantBody.messageArticle?.classList.add("error");
       assistantBody.textContent = friendlyError(error.message);
+      retrievalLine.textContent = "Consulta no completada";
     }
   } finally {
     isStreaming = false;

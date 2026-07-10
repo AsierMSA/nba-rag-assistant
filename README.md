@@ -813,6 +813,11 @@ python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 
 ## Notas para el TFM
 
+La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
+de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura
+de ingesta versionada se detalla en `docs/tfm/escalabilidad_documental.md` y las
+metricas historicas en `docs/tfm/evaluacion_rag.md`.
+
 Puntos fuertes para explicar:
 
 - La recuperación no depende solo del LLM: hay fuente, páginas, FTS5, Qdrant,
