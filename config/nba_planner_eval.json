@@ -94,5 +94,37 @@
     "id": "live_scoreboard",
     "question": "Resultados de partidos de hoy",
     "expected_intent": "scoreboard"
+  },
+  {
+    "id": "english_next_game",
+    "question": "What is the Celtics next game?",
+    "expected_intent": "schedule",
+    "expected_team": "Boston Celtics"
+  },
+  {
+    "id": "division_standings",
+    "question": "Clasificacion actual de la division Pacific",
+    "expected_intent": "standings",
+    "expected_division": "Pacific"
+  },
+  {
+    "id": "historical_team_document_query",
+    "question": "Explica la historia de los Lakers",
+    "expected_intent": null
+  },
+  {
+    "id": "generic_position_document_query",
+    "question": "Que es un base en baloncesto?",
+    "expected_intent": null
+  },
+  {
+    "id": "roster_without_team",
+    "question": "Roster actual de la NBA",
+    "expected_intent": null
+  },
+  {
+    "id": "policy_with_team_name",
+    "question": "Como afecta el salary cap actual a los Lakers?",
+    "expected_intent": null
   }
 ]

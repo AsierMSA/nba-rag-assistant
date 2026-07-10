@@ -39,7 +39,7 @@ def deterministic_api_answer(question: str, results: list[NbaApiResult]) -> str 
     if result.kind == "roster":
         return roster_answer(question, result)
     if result.kind in {"team_stats", "team_games"}:
-        return team_stats_answer(result)
+        return team_stats_answer(question, result)
     return None
 
 
@@ -51,16 +51,27 @@ def player_stats_answer(question: str, result: NbaApiResult) -> str | None:
     lowered = normalize_query(question)
     stat_map = (
         ("puntos", "PTS", "puntos por partido"),
+        ("points", "PTS", "puntos por partido"),
         ("ppg", "PTS", "puntos por partido"),
         ("rebotes", "REB", "rebotes por partido"),
+        ("rebounds", "REB", "rebotes por partido"),
         ("asistencias", "AST", "asistencias por partido"),
+        ("assists", "AST", "asistencias por partido"),
         ("robos", "STL", "robos por partido"),
+        ("steals", "STL", "robos por partido"),
         ("tapones", "BLK", "tapones por partido"),
         ("bloqueos", "BLK", "tapones por partido"),
+        ("blocks", "BLK", "tapones por partido"),
+        ("porcentaje de triples", "FG3_PCT", "de acierto en triples"),
+        ("3pt", "FG3_PCT", "de acierto en triples"),
+        ("tiros libres", "FT_PCT", "de acierto en tiros libres"),
+        ("free throw", "FT_PCT", "de acierto en tiros libres"),
+        ("porcentaje de tiro", "FG_PCT", "de acierto en tiros de campo"),
+        ("field goal", "FG_PCT", "de acierto en tiros de campo"),
     )
     for token, field, label in stat_map:
-        if token in lowered and row.get(field) != "":
-            return f"{player_name} tiene {row[field]} {label} en {row.get('SEASON_ID', 'la temporada consultada')}. [NBA API 1]"
+        if token in lowered and row.get(field) not in (None, ""):
+            return f"{player_name} tiene {display_stat(row[field], field)} {label} en {row.get('SEASON_ID', 'la temporada consultada')}. [NBA API 1]"
     return (
         f"{player_name} promedia {row.get('PTS', '-')} puntos, {row.get('REB', '-')} rebotes "
         f"y {row.get('AST', '-')} asistencias en {row.get('SEASON_ID', 'la temporada consultada')}. [NBA API 1]"
@@ -271,10 +282,16 @@ def schedule_answer(result: NbaApiResult) -> str:
 def scoreboard_answer(result: NbaApiResult) -> str:
     if not result.rows:
         return "No he encontrado partidos para esa fecha. [NBA API 1]"
-    games = [
-        f"{row.get('visitante')} {row.get('PTS visitante', '')} - {row.get('local')} {row.get('PTS local', '')} ({row.get('estado')})"
-        for row in result.rows[:6]
-    ]
+    games = []
+    for row in result.rows[:6]:
+        away_score = row.get("PTS visitante", "")
+        home_score = row.get("PTS local", "")
+        if away_score != "" or home_score != "":
+            game = f"{row.get('visitante')} {away_score} - {row.get('local')} {home_score}"
+        else:
+            game = f"{row.get('visitante')} vs {row.get('local')}"
+        status = str(row.get("estado") or "").strip()
+        games.append(f"{game} ({status})" if status else game)
     return "; ".join(games) + ". [NBA API 1]"
 
 
@@ -318,7 +335,7 @@ def roster_position_candidates(lowered_question: str, rows: list[dict[str, Any]]
     return candidates
 
 
-def team_stats_answer(result: NbaApiResult) -> str | None:
+def team_stats_answer(question: str, result: NbaApiResult) -> str | None:
     if not result.rows:
         return "No he encontrado estadísticas para ese equipo. [NBA API 1]"
     row = result.rows[0]
@@ -328,10 +345,31 @@ def team_stats_answer(result: NbaApiResult) -> str | None:
             for item in result.rows[:5]
         ]
         return "Últimos partidos: " + "; ".join(games) + ". [NBA API 1]"
+    lowered = normalize_query(question)
+    requested_stats = (
+        (("puntos", "points", "ppg"), "PTS", "puntos por partido"),
+        (("rebotes", "rebounds"), "REB", "rebotes por partido"),
+        (("asistencias", "assists"), "AST", "asistencias por partido"),
+        (("robos", "steals"), "STL", "robos por partido"),
+        (("tapones", "bloqueos", "blocks"), "BLK", "tapones por partido"),
+        (("triples", "3pt"), "FG3_PCT", "de acierto en triples"),
+    )
+    for tokens, field, label in requested_stats:
+        if any(token in lowered for token in tokens) and row.get(field) not in (None, ""):
+            return f"{row.get('TEAM_NAME')} promedia {display_stat(row[field], field)} {label}. [NBA API 1]"
     return (
         f"{row.get('TEAM_NAME')} promedia {row.get('PTS')} puntos, {row.get('REB')} rebotes "
         f"y {row.get('AST')} asistencias por partido; balance {row.get('W')}-{row.get('L')}. [NBA API 1]"
     )
+
+
+def display_stat(value: Any, field: str) -> str:
+    if field.endswith("_PCT"):
+        try:
+            return f"{float(value) * 100:.1f}%"
+        except (TypeError, ValueError):
+            pass
+    return str(value)
 
 
 def asks_team_record(question: str) -> bool:

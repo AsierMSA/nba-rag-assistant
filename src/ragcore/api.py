@@ -471,8 +471,24 @@ def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -
         "traveling",
         "vigente",
         "documento",
+        "segun",
+        "según",
+        "explica",
+        "historia",
+        "historico",
+        "histórico",
+        "por que",
+        "por qué",
+        "estrategia",
+        "tactica",
+        "táctica",
     )
     return any(term in lowered for term in document_terms)
+
+
+def has_usable_api_results(api_results: list) -> bool:
+    """Un fallo de NBA Stats no debe bloquear el fallback RAG; un resultado vacio valido si."""
+    return any(not result.error for result in api_results)
 
 
 def document_focus_question(question: str) -> str:
@@ -681,10 +697,11 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
         api_elapsed = time.perf_counter() - api_started_at
         api_context = nba_api_results_to_prompt(api_results)
         api_payload = nba_api_results_to_dict(api_results)
+        usable_api_results = has_usable_api_results(api_results)
         use_document_retrieval = should_retrieve_documents(
             effective_question,
             mode,
-            bool(api_results),
+            usable_api_results,
         )
         doc_question = document_focus_question(effective_question) if use_document_retrieval and api_results else effective_question
 

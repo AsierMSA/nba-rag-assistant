@@ -11,7 +11,9 @@
     "asistencias", "triples", "porcentaje", "acierto", "roster", "plantilla", "base", "escolta", "alero",
     "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot",
     "mvp", "premio", "award", "lider", "líder", "leaders",
-    "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales"
+    "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales",
+    "current", "latest", "today", "tonight", "tomorrow", "yesterday",
+    "next game", "last game", "schedule", "points", "rebounds", "assists", "wins"
   ],
   "policy_terms": [
     "medida", "medidas", "evitar", "impedir", "demasiado poder",
@@ -27,10 +29,11 @@
     "league_average": ["promedio", "media", "average", "porcentaje", "acierto"],
     "champion": ["campeon", "campeón", "campeones", "champion", "ganador", "gano la liga", "ganó la liga", "gano el campeonato", "ganó el campeonato", "quien gano", "quién ganó", "que equipo gano", "qué equipo ganó"],
     "team_record": ["ganado", "ganados", "ganan", "victoria", "victorias", "wins", "record", "balance"],
+    "team_stats": ["stats", "estadisticas", "estadísticas", "estadisticas del equipo", "estadísticas del equipo", "team stats", "promedios del equipo", "rendimiento del equipo"],
     "standings": ["clasificacion", "clasificación", "standings", "tabla", "posicion", "posición", "quedo", "quedó", "quedaron", "puesto"],
-    "schedule": ["cuando juega", "cuándo juega", "cuando juegan", "cuándo juegan", "proximo partido", "próximo partido", "siguiente partido", "calendario"],
-    "scoreboard": ["marcador", "resultado", "score", "hoy", "ayer", "manana", "mañana"],
-    "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado"],
+    "schedule": ["cuando juega", "cuándo juega", "cuando juegan", "cuándo juegan", "proximo partido", "próximo partido", "siguiente partido", "calendario", "next game", "upcoming game", "schedule"],
+    "scoreboard": ["marcador", "resultado", "score", "hoy", "ayer", "manana", "mañana", "today", "tonight", "tomorrow", "yesterday"],
+    "recent_games": ["ultimos", "últimos", "reciente", "partidos", "resultados", "quedado", "quedaron", "como han quedado", "cómo han quedado", "last games", "recent games", "last results"],
     "roster": ["roster", "plantilla"],
     "position_roster": ["base", "escolta", "alero", "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pivote", "center", "guard", "forward"],
     "playoff_picture": ["clasificado", "clasificados", "clasifica", "clasifican", "quien", "quién", "quienes", "quiénes", "equipos"],

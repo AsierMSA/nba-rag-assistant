@@ -26,6 +26,7 @@ CHECKS = (
     ("expected_player", "player_name", "player"),
     ("expected_round", "playoff_round", "round"),
     ("expected_conference", "conference", "conference"),
+    ("expected_division", "division", "division"),
     ("expected_stat", "stat", "stat"),
     ("expected_season", "season", "season"),
     ("expected_rank", "rank", "rank"),
@@ -59,6 +60,8 @@ def load_cases(path: Path) -> list[dict]:
 
 def failures_for_case(case: dict, plan) -> list[str]:
     failures = []
+    if case.get("expected_intent") is None:
+        return [] if plan is None else [f"se esperaba no enrutar; obtenido {plan.intent!r}"]
     if plan is None:
         return ["sin plan"]
 
@@ -80,6 +83,7 @@ def plan_to_dict(plan) -> dict | None:
         "player": plan.player_name,
         "round": plan.playoff_round,
         "conference": plan.conference,
+        "division": plan.division,
         "stat": plan.stat,
         "season": plan.season,
         "rank": plan.rank,

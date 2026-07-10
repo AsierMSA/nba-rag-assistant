@@ -816,7 +816,9 @@ python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
 de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura
 de ingesta versionada se detalla en `docs/tfm/escalabilidad_documental.md` y las
-metricas historicas en `docs/tfm/evaluacion_rag.md`.
+metricas historicas en `docs/tfm/evaluacion_rag.md`. El criterio para separar
+NBA Stats, preguntas documentales y consultas mixtas se documenta en
+`docs/tfm/inteligencia_enrutado_nba.md`.
 
 Puntos fuertes para explicar:
 

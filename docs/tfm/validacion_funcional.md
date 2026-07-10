@@ -61,7 +61,7 @@ repetirse en el entorno desplegado con sus servicios activos.
 | Diversidad MMR | Los candidatos Qdrant incluyen vectores | Test de recuperacion vectorial | OK |
 | Documentos genericos | No aplica sinonimos ni prompt NBA | Tests de query y prompt de usuario | OK |
 | Citas | Valida rango y anade respaldo valido | Tests de generacion/correccion | OK |
-| Planner NBA | Resuelve intent, entidad, temporada y ranking | Benchmark offline 16/16 | OK |
+| Planner NBA | Resuelve intent, entidad, fecha, temporada, conferencia, division y ranking | Benchmark offline 22/22 | OK |
 | API | Expone cinco rutas documentadas en OpenAPI | Generacion de esquema | OK |
 | UI | Carga, refleja estado, cambia controles y tema | Navegador local | OK |
 | Errores UI | Recupera el formulario y muestra estado final coherente | Prueba sin Ollama/indice | OK tras correccion |
@@ -78,8 +78,8 @@ python -m unittest discover -s tests
 
 Resultado observado:
 
-- 97 pruebas ejecutadas;
-- 97 correctas;
+- 101 pruebas ejecutadas;
+- 101 correctas;
 - 0 fallos;
 - tiempo: 14.922 segundos.
 
@@ -97,7 +97,7 @@ python scripts/evaluate_nba_planner.py
 
 Resultado observado:
 
-- accuracy: 16/16, 100 %;
+- accuracy: 22/22, 100 %;
 - cobertura: 14/14 intents registrados;
 - latencia media: 18.7 ms;
 - p95: 27.5 ms;

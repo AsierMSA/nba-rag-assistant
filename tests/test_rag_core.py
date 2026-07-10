@@ -19,8 +19,11 @@ import rag_core  # noqa: E402
 from ragcore.api import (  # noqa: E402
     ConversationMessage,
     contextualize_question,
+    has_usable_api_results,
     sanitized_conversation_history,
+    should_retrieve_documents,
 )
+from ragcore.nba_models import NbaApiResult  # noqa: E402
 from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
@@ -50,6 +53,15 @@ from rag_core import (  # noqa: E402
 
 
 class RagCoreTests(unittest.TestCase):
+    def test_nba_api_failure_keeps_document_fallback_enabled(self) -> None:
+        failed = [NbaApiResult(kind="error", title="NBA API", summary="fallo", rows=[], fields=[], error="timeout")]
+        empty_but_valid = [NbaApiResult(kind="schedule", title="Calendario", summary="sin partidos", rows=[], fields=[])]
+        self.assertFalse(has_usable_api_results(failed))
+        self.assertTrue(has_usable_api_results(empty_but_valid))
+        self.assertTrue(should_retrieve_documents("resultado actual", "answer", False))
+        self.assertFalse(should_retrieve_documents("resultado actual", "answer", True))
+        self.assertTrue(should_retrieve_documents("resultado actual y explica la historia", "answer", True))
+
     def test_vector_backend_auto_defaults_to_sqlite_without_env(self) -> None:
         # En los tests normalmente no se exporta QDRANT_URL.
         self.assertIn(resolve_vector_backend("auto"), {"sqlite", "qdrant"})
