@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -151,6 +152,73 @@ class RagCoreTests(unittest.TestCase):
         self.assertEqual(options["num_ctx"], 1536)
         self.assertEqual(options["num_predict"], 220)
         self.assertEqual(options["num_thread"], rag_core.DEFAULT_NUM_THREADS)
+
+    def test_answer_validator_rejects_missing_and_out_of_range_citations(self) -> None:
+        missing = rag_core.validate_generated_answer(
+            "El limite salarial depende del convenio.",
+            source_count=2,
+        )
+        invalid = rag_core.validate_generated_answer(
+            "El limite salarial depende del convenio. [Fuente 3]",
+            source_count=2,
+        )
+
+        self.assertTrue(any("Falta" in error for error in missing))
+        self.assertTrue(any("fuera de rango" in error for error in invalid))
+        self.assertEqual(
+            rag_core.validate_generated_answer(
+                "El limite salarial depende del convenio. [Fuente 2]",
+                source_count=2,
+            ),
+            [],
+        )
+
+    def test_answer_validator_rejects_numbers_absent_from_evidence(self) -> None:
+        errors = rag_core.validate_generated_answer(
+            "El umbral es 190 millones. [Fuente 1]",
+            source_count=1,
+            evidence_text="El umbral oficial es 180 millones.",
+        )
+
+        self.assertTrue(any("190" in error for error in errors))
+
+    def test_generate_validated_answer_retries_with_correction_prompt(self) -> None:
+        old_request = rag_core.ollama_request
+        prompts = []
+
+        def fake_request(path: str, payload: dict) -> dict:
+            prompts.append(payload["prompt"])
+            if len(prompts) == 1:
+                return {"response": "Respuesta sin cita."}
+            return {"response": "Respuesta corregida. [Fuente 1]"}
+
+        rag_core.ollama_request = fake_request
+        try:
+            answer = rag_core.generate_validated_answer(
+                "Prompt base",
+                model="test",
+                generation_overrides={"temperature": 0.0},
+                source_count=1,
+                attempts=1,
+            )
+        finally:
+            rag_core.ollama_request = old_request
+
+        self.assertEqual(answer, "Respuesta corregida. [Fuente 1]")
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("no paso la validacion", prompts[1])
+
+    def test_finalize_answer_citations_removes_impossible_references(self) -> None:
+        answer = rag_core.finalize_answer_citations(
+            "Regla aplicable. [Fuente 9] [NBA API 4]",
+            source_count=2,
+            api_source_count=1,
+        )
+
+        self.assertNotIn("Fuente 9", answer)
+        self.assertNotIn("NBA API 4", answer)
+        self.assertIn("[Fuente 1]", answer)
+        self.assertIn("[NBA API 1]", answer)
 
     def test_source_kind_for_file(self) -> None:
         self.assertEqual(source_kind_for_file("CBA_removed.pdf"), "cba")
@@ -394,7 +462,7 @@ class RagCoreTests(unittest.TestCase):
     def test_fetch_document_states_handles_legacy_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "legacy.db"
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn, conn:
                 conn.execute(
                     """
                     CREATE TABLE documents (

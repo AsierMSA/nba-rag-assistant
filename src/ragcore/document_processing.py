@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -17,10 +18,19 @@ def pdf_to_pages_cached(pdf_path_str: str) -> tuple[str, ...]:
 
 
 def pdf_to_pages(pdf_path: Path) -> list[str]:
-    command = ["pdftotext", "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
-    result = subprocess.run(command, capture_output=True, text=True, check=True)
-    raw_text = result.stdout
-    pages = raw_text.split("\f")
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext:
+        command = [pdftotext, "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        pages = result.stdout.split("\f")
+    else:
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError(
+                "Para leer PDF instala Poppler (pdftotext) o la dependencia pypdf."
+            ) from exc
+        pages = [(page.extract_text() or "") for page in PdfReader(str(pdf_path)).pages]
     return [normalize_text(page) for page in pages if normalize_text(page)]
 
 
@@ -334,4 +344,3 @@ def split_long_text(text: str, chunk_size: int, overlap: int) -> list[str]:
             next_start = end
         start = next_start
     return [chunk for chunk in chunks if chunk]
-

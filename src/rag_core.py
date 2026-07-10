@@ -703,6 +703,15 @@ def retrieve_context(
             total_chunks=total_chunks,
         )
 
+    selection_k = top_k
+    if enable_llm_rerank:
+        selection_k = max(selection_k, min(rerank_candidates, preselect_candidates))
+    if specialized_reranker_model:
+        selection_k = max(
+            selection_k,
+            min(specialized_reranker_candidates, preselect_candidates),
+        )
+
     if resolved_backend == "qdrant":
         if not qdrant_is_available():
             raise RagError(
@@ -748,7 +757,7 @@ def retrieve_context(
             question=retrieval_question,
             question_embedding=question_embedding,
             chunks=candidates,
-            top_k=top_k,
+            top_k=selection_k,
             source_preference=source_preference,
             use_mmr=use_mmr,
             mmr_lambda=mmr_lambda,
@@ -778,7 +787,7 @@ def retrieve_context(
             question=retrieval_question,
             question_embedding=question_embedding,
             chunks=candidates,
-            top_k=top_k,
+            top_k=selection_k,
             source_preference=source_preference,
             use_mmr=use_mmr,
             mmr_lambda=mmr_lambda,
@@ -872,7 +881,7 @@ def answer_with_context(
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
         context_blocks.append(
-            f"[Fuente {idx}]\n"
+            f"[Fuente {idx}] ({chunk.source_file}, paginas {chunk.page_start}-{chunk.page_end})\n"
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
@@ -884,20 +893,19 @@ def answer_with_context(
         response_profile=response_profile,
         conversation_context=conversation_context,
     )
-    data = ollama_request(
-        "/api/generate",
-        {
-            "model": model,
-            "prompt": prompt,
-            "stream": False,
-            "options": generation_options(generation_overrides),
-        },
+    answer = generate_validated_answer(
+        prompt,
+        model=model,
+        generation_overrides=generation_overrides,
+        source_count=len(contexts),
+        api_source_count=count_source_labels(api_context, "NBA API"),
+        evidence_text="\n".join(context_blocks) + "\n" + api_context,
     )
-    answer = ensure_source_citations(data["response"].strip(), len(contexts))
-    api_suffix = api_citation_suffix_if_missing(answer, bool(api_context.strip()))
-    if api_suffix:
-        answer = f"{answer}{api_suffix}".strip()
-    return answer
+    return finalize_answer_citations(
+        answer,
+        source_count=len(contexts),
+        api_source_count=count_source_labels(api_context, "NBA API"),
+    )
 
 
 def answer_with_context_stream(
@@ -914,7 +922,7 @@ def answer_with_context_stream(
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
         context_blocks.append(
-            f"[Fuente {idx}]\n"
+            f"[Fuente {idx}] ({chunk.source_file}, paginas {chunk.page_start}-{chunk.page_end})\n"
             f"{compress_chunk_for_question(question, chunk.content, max_chunk_chars)}"
         )
 
@@ -939,15 +947,31 @@ def answer_with_context_stream(
         token = payload.get("response", "")
         if token:
             answer_parts.append(token)
-            yield token
-    answer_text = "".join(answer_parts)
-    suffix = citation_suffix_if_missing(answer_text, len(contexts))
-    if suffix:
-        yield suffix
-        answer_text += suffix
-    api_suffix = api_citation_suffix_if_missing(answer_text, bool(api_context.strip()))
-    if api_suffix:
-        yield api_suffix
+    answer_text = "".join(answer_parts).strip()
+    validation_errors = validate_generated_answer(
+        answer_text,
+        source_count=len(contexts),
+        api_source_count=count_source_labels(api_context, "NBA API"),
+        evidence_text="\n".join(context_blocks) + "\n" + api_context,
+    )
+    if validation_errors and ANSWER_REGENERATION_ATTEMPTS > 0:
+        corrected_prompt = build_correction_prompt(prompt, answer_text, validation_errors)
+        answer_text = generate_validated_answer(
+            corrected_prompt,
+            model=model,
+            generation_overrides=generation_overrides,
+            source_count=len(contexts),
+            api_source_count=count_source_labels(api_context, "NBA API"),
+            evidence_text="\n".join(context_blocks) + "\n" + api_context,
+            attempts=ANSWER_REGENERATION_ATTEMPTS - 1,
+        )
+    answer_text = finalize_answer_citations(
+        answer_text,
+        source_count=len(contexts),
+        api_source_count=count_source_labels(api_context, "NBA API"),
+    )
+    if answer_text:
+        yield answer_text
 
 
 def ensure_source_citations(answer: str, source_count: int) -> str:
@@ -955,6 +979,144 @@ def ensure_source_citations(answer: str, source_count: int) -> str:
     if not suffix:
         return answer
     return f"{answer}{suffix}".strip()
+
+
+def count_source_labels(text: str, label: str) -> int:
+    matches = re.findall(rf"\[{re.escape(label)}\s+(\d+)\]", text, flags=re.IGNORECASE)
+    return max((int(value) for value in matches), default=0)
+
+
+def finalize_answer_citations(
+    answer: str,
+    source_count: int,
+    api_source_count: int = 0,
+) -> str:
+    """Elimina referencias imposibles y garantiza una cita valida de respaldo."""
+    def keep_document(match: re.Match) -> str:
+        return match.group(0) if 1 <= int(match.group(1)) <= source_count else ""
+
+    def keep_api(match: re.Match) -> str:
+        return match.group(0) if 1 <= int(match.group(1)) <= api_source_count else ""
+
+    finalized = re.sub(
+        r"\[Fuente\s+(\d+)\]",
+        keep_document,
+        answer.strip(),
+        flags=re.IGNORECASE,
+    )
+    finalized = re.sub(
+        r"\[NBA API\s+(\d+)\]",
+        keep_api,
+        finalized,
+        flags=re.IGNORECASE,
+    )
+    finalized = re.sub(r"[ \t]{2,}", " ", finalized).strip()
+    finalized = ensure_source_citations(finalized, source_count)
+    api_suffix = api_citation_suffix_if_missing(finalized, api_source_count > 0)
+    if api_suffix:
+        finalized = f"{finalized}{api_suffix}".strip()
+    return finalized
+
+
+def validate_generated_answer(
+    answer: str,
+    source_count: int,
+    api_source_count: int = 0,
+    evidence_text: str = "",
+) -> list[str]:
+    """Valida propiedades verificables antes de publicar una respuesta del LLM."""
+    errors: list[str] = []
+    stripped = answer.strip()
+    if not stripped:
+        return ["La respuesta esta vacia."]
+
+    document_citations = [
+        int(value)
+        for value in re.findall(r"\[Fuente\s+(\d+)\]", stripped, flags=re.IGNORECASE)
+    ]
+    api_citations = [
+        int(value)
+        for value in re.findall(r"\[NBA API\s+(\d+)\]", stripped, flags=re.IGNORECASE)
+    ]
+    if source_count > 0 and not document_citations:
+        errors.append("Falta al menos una cita documental [Fuente N].")
+    invalid_documents = [value for value in document_citations if not 1 <= value <= source_count]
+    if invalid_documents:
+        errors.append(f"Hay citas documentales fuera de rango: {invalid_documents}.")
+    invalid_api = [value for value in api_citations if not 1 <= value <= api_source_count]
+    if invalid_api:
+        errors.append(f"Hay citas NBA API fuera de rango: {invalid_api}.")
+    if api_source_count > 0 and not api_citations and source_count == 0:
+        errors.append("Falta al menos una cita de datos vivos [NBA API N].")
+    if stripped.endswith((":", ";", ",", "(", "[", "-")):
+        errors.append("La respuesta parece truncada.")
+    if evidence_text.strip():
+        answer_without_citations = re.sub(
+            r"\[(?:Fuente|NBA API)\s+\d+\]",
+            "",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+        answer_numbers = set(re.findall(r"(?<!\w)\d{2,}(?:[.,]\d+)?%?", answer_without_citations))
+        normalized_evidence = evidence_text.replace(",", ".")
+        unsupported_numbers = sorted(
+            value
+            for value in answer_numbers
+            if value.replace(",", ".") not in normalized_evidence
+        )
+        if unsupported_numbers:
+            errors.append(
+                "Hay cifras que no aparecen en el contexto: "
+                f"{', '.join(unsupported_numbers)}."
+            )
+    return errors
+
+
+def build_correction_prompt(prompt: str, answer: str, errors: list[str]) -> str:
+    issues = "\n".join(f"- {error}" for error in errors)
+    return (
+        f"{prompt}\n\n"
+        "La respuesta anterior no paso la validacion:\n"
+        f"{issues}\n\n"
+        f"Respuesta anterior:\n{answer or '(vacia)'}\n\n"
+        "Genera de nuevo la respuesta completa. Corrige todos los problemas, "
+        "usa solo las etiquetas de fuente disponibles y no expliques la correccion."
+    )
+
+
+def generate_validated_answer(
+    prompt: str,
+    model: str,
+    generation_overrides: dict | None,
+    source_count: int,
+    api_source_count: int = 0,
+    attempts: int | None = None,
+    evidence_text: str = "",
+) -> str:
+    remaining = ANSWER_REGENERATION_ATTEMPTS if attempts is None else max(0, attempts)
+    current_prompt = prompt
+    answer = ""
+    while True:
+        data = ollama_request(
+            "/api/generate",
+            {
+                "model": model,
+                "prompt": current_prompt,
+                "stream": False,
+                "options": generation_options(generation_overrides),
+            },
+        )
+        answer = str(data.get("response") or "").strip()
+        errors = validate_generated_answer(
+            answer,
+            source_count,
+            api_source_count,
+            evidence_text=evidence_text,
+        )
+        if not errors or remaining <= 0:
+            return answer
+        remaining -= 1
+        current_prompt = build_correction_prompt(prompt, answer, errors)
 
 
 def citation_suffix_if_missing(answer: str, source_count: int) -> str:
@@ -1033,7 +1195,11 @@ def build_answer_prompt(
         "- Si la pregunta de seguimiento pide 'cual es' o 'cual conducta', identifica el concepto o conducta concreta "
         "si aparece en las fuentes; no contestes solo con un numero de articulo, seccion o pagina.\n"
         "- Responde solo al concepto preguntado; menciona conceptos vecinos solo si son necesarios para definirlo o compararlo.\n"
-        "- Si la pregunta es directa, usa maximo 2 frases. Si es comparacion, usa vinetas compactas.\n"
+        "- Adapta la longitud a la pregunta: responde de forma breve si es directa y desarrolla condiciones o excepciones cuando cambien la respuesta.\n"
+        "- En comparaciones, usa vinetas o una tabla compacta solo si hacen la diferencia mas clara.\n"
+        "- Toda cifra, fecha, porcentaje, umbral o excepcion debe aparecer literalmente en el contexto; si no aparece, indica que no se puede confirmar.\n"
+        "- Distingue con claridad entre regla general, excepcion y ejemplo. No presentes un ejemplo como si fuera la regla.\n"
+        "- Si las fuentes recuperadas discrepan o no bastan, explica la limitacion en una frase concreta.\n"
         "- No repitas la misma traduccion o idea con otras palabras.\n"
         "- Si el usuario pregunta con tono informal, mantén una respuesta clara y natural, sin sonar a informe.\n"
         "- No repitas ideas, no rellenes, no inventes. Si el contexto no lo dice claramente, dilo.\n"
@@ -1041,7 +1207,8 @@ def build_answer_prompt(
         "- Si la fila NBA API tiene PTS/REB/AST en modo PerGame, interpreta esos campos como promedios por partido.\n"
         "- Si NBA API devuelve 0 filas, di que no hay datos para esa consulta; no sustituyas por informacion general.\n"
         "- En rosters, el campo POSITION puede ser generico (G/F/C). No afirmes una posicion exacta como ala-pivot si la API no la distingue.\n"
-        "- Cita con moderacion: normalmente basta una cita al final de cada parrafo. "
+        "- Cita con moderacion y precision: cita cada parrafo que contenga afirmaciones verificables; "
+        "normalmente basta una cita al final del parrafo. "
         "No cites cada frase si el mismo parrafo usa la misma evidencia.\n"
         "- Cita solo con etiquetas [Fuente N]; no copies nombres de PDF ni paginas en el cuerpo. "
         "Para datos vivos usa etiquetas [NBA API N]. No copies nombres de PDF ni paginas en el cuerpo. "

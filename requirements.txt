@@ -2,4 +2,5 @@ qdrant-client
 nba_api
 fastapi
 python-multipart
+pypdf
 uvicorn[standard]

@@ -130,6 +130,12 @@ DEFAULT_NUM_THREADS = env_int(
 )
 DEFAULT_NUM_CTX = env_int("RAG_OLLAMA_NUM_CTX", 2048, 512, 8192)
 DEFAULT_NUM_PREDICT = env_int("RAG_OLLAMA_NUM_PREDICT", 512, 64, 2048)
+ANSWER_REGENERATION_ATTEMPTS = env_int(
+    "RAG_ANSWER_REGENERATION_ATTEMPTS",
+    1,
+    0,
+    2,
+)
 OLLAMA_NUM_GPU = env_optional_int("RAG_OLLAMA_NUM_GPU", 0, 999)
 OLLAMA_KEEP_ALIVE = env_text("RAG_OLLAMA_KEEP_ALIVE", "5m")
 ENABLE_QUERY_TRANSLATION = env_bool("RAG_ENABLE_QUERY_TRANSLATION", False)
@@ -154,7 +160,7 @@ AUTO_EMBEDDING_MODEL_ALIASES = {
 }
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 FAST_GENERATION_OPTIONS = {
-    "temperature": 0.1,
+    "temperature": 0.0,
     "num_ctx": DEFAULT_NUM_CTX,
     "num_predict": DEFAULT_NUM_PREDICT,
     "num_thread": DEFAULT_NUM_THREADS,
@@ -175,40 +181,40 @@ RESPONSE_PROFILES = {
         "num_ctx": 1024,
         "num_predict": 120,
         "enable_rerank": False,
-        "temperature": 0.05,
+        "temperature": 0.0,
         "hint": "Respuesta breve con menos contexto y menor coste local.",
     },
     "normal": {
         "label": "Normal",
         "model": "gemma3:4b",
-        "top_k": 3,
-        "max_chunk_chars": 520,
-        "num_ctx": 2048,
-        "num_predict": 280,
+        "top_k": 4,
+        "max_chunk_chars": 640,
+        "num_ctx": 3072,
+        "num_predict": 420,
         "enable_rerank": False,
-        "temperature": 0.08,
+        "temperature": 0.0,
         "hint": "Equilibrio entre precision, fuentes y latencia.",
     },
     "precise": {
         "label": "Precisa",
         "model": "gemma3:4b",
-        "top_k": 5,
-        "max_chunk_chars": 780,
-        "num_ctx": 3072,
-        "num_predict": 560,
-        "enable_rerank": False,
-        "temperature": 0.05,
+        "top_k": 6,
+        "max_chunk_chars": 860,
+        "num_ctx": 4096,
+        "num_predict": 640,
+        "enable_rerank": True,
+        "temperature": 0.0,
         "hint": "Mas contexto para comparaciones o preguntas legales.",
     },
     "expert": {
         "label": "Tecnica",
         "model": "gemma3:4b",
-        "top_k": 7,
-        "max_chunk_chars": 980,
-        "num_ctx": 4096,
-        "num_predict": 760,
-        "enable_rerank": False,
-        "temperature": 0.03,
+        "top_k": 8,
+        "max_chunk_chars": 1100,
+        "num_ctx": 6144,
+        "num_predict": 900,
+        "enable_rerank": True,
+        "temperature": 0.0,
         "hint": "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
     },
     "gemma4": {
@@ -218,8 +224,8 @@ RESPONSE_PROFILES = {
         "max_chunk_chars": 640,
         "num_ctx": 4096,
         "num_predict": 420,
-        "enable_rerank": False,
-        "temperature": 0.05,
+        "enable_rerank": True,
+        "temperature": 0.0,
         "hint": "Perfil experimental Gemma 4 E2B; mas pesado en disco, pero razonable para probar en 16 GB de RAM.",
     },
 }

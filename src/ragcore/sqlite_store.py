@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
@@ -77,7 +78,7 @@ def ensure_fts_index(conn: sqlite3.Connection) -> bool:
 def rebuild_fts_index(db_path: Path = DB_PATH) -> bool:
     if not db_path.exists():
         return False
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         if not ensure_fts_index(conn):
             return False
         conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
@@ -103,7 +104,7 @@ def ensure_data_dir() -> None:
 
 def init_db(db_path: Path = DB_PATH) -> None:
     ensure_data_dir()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS documents (
@@ -151,14 +152,14 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
 
 def clear_chunks(db_path: Path = DB_PATH) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         ensure_fts_index(conn)
         conn.execute("DELETE FROM chunks")
         conn.execute("DELETE FROM documents")
 
 
 def delete_document_chunks(source_file: str, db_path: Path = DB_PATH) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         ensure_fts_index(conn)
         conn.execute("DELETE FROM chunks WHERE source_file = ?", (source_file,))
         conn.execute("DELETE FROM documents WHERE source_file = ?", (source_file,))
@@ -186,7 +187,7 @@ def store_chunks(chunks: list[ChunkRecord], db_path: Path = DB_PATH) -> None:
         )
         for chunk in chunks
     ]
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         ensure_fts_index(conn)
         conn.executemany(
             """
@@ -214,7 +215,7 @@ def replace_document_chunks(
         )
         for chunk in chunks
     ]
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         ensure_fts_index(conn)
         conn.execute(
             "DELETE FROM chunks WHERE source_file = ?",
@@ -261,7 +262,7 @@ def replace_document_chunks(
 
 
 def upsert_document_state(document: DocumentState, db_path: Path = DB_PATH) -> None:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute(
             """
             INSERT INTO documents (
@@ -295,7 +296,7 @@ def upsert_document_state(document: DocumentState, db_path: Path = DB_PATH) -> N
 
 
 def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         table_exists = conn.execute(
             """
             SELECT name
@@ -341,7 +342,7 @@ def fetch_document_states(db_path: Path = DB_PATH) -> dict[str, DocumentState]:
 def fetch_all_chunks(db_path: Path = DB_PATH) -> list[ChunkRecord]:
     if not db_path.exists():
         return []
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         table_exists = conn.execute(
             """
             SELECT name
@@ -383,7 +384,7 @@ def search_chunks_fts(
     match_query = fts_query_for_text(query)
     if not match_query:
         return []
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         if not ensure_fts_index(conn):
             return []
         table_exists = conn.execute(
@@ -491,7 +492,7 @@ def index_stats(db_path: Path = DB_PATH) -> dict:
             "sources": [],
         }
 
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         tables = {
             row[0]
             for row in conn.execute(
