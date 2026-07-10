@@ -864,32 +864,53 @@ function updateMeta(meta) {
 }
 
 async function uploadDocument() {
-  const file = documentInput?.files?.[0];
-  if (!file) {
-    if (uploadStatus) uploadStatus.textContent = "Selecciona un PDF, TXT o Markdown.";
+  const files = [...(documentInput?.files ?? [])];
+  if (!files.length) {
+    if (uploadStatus) uploadStatus.textContent = "Selecciona PDF, TXT, Markdown o DOCX.";
     return;
   }
 
   const formData = new FormData();
-  formData.append("file", file);
+  const isBatch = files.length > 1;
+  for (const file of files) {
+    formData.append(isBatch ? "files" : "file", file);
+  }
   formData.append("embedding_model", embeddingInput.value.trim() || "google:auto-free");
   setUploadBusy(true);
-  if (uploadStatus) uploadStatus.textContent = "Indexando en Qdrant...";
+  if (uploadStatus) {
+    uploadStatus.textContent = `Indexando ${files.length} archivo${files.length === 1 ? "" : "s"} en Qdrant...`;
+  }
 
   try {
-    const response = await fetch("/api/documents/upload", {
-      method: "POST",
-      body: formData,
-    });
+    const response = await fetch(
+      isBatch ? "/api/documents/upload-batch" : "/api/documents/upload",
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.detail || "No se pudo subir el documento.");
+      throw new Error(data.detail || "No se pudieron subir los documentos.");
     }
-    const doc = data.document || {};
     if (uploadStatus) {
-      uploadStatus.textContent = `${doc.filename || file.name}: ${doc.chunks || 0} chunks indexados.`;
+      if (isBatch) {
+        const indexed = data.indexed ?? 0;
+        const unchanged = data.unchanged ?? 0;
+        const failed = data.failed ?? 0;
+        const errorNames = (data.errors ?? []).map((item) => item.filename).join(", ");
+        const unchangedText = unchanged ? `; ${unchanged} sin cambios` : "";
+        const errorText = failed ? `; ${failed} con error (${errorNames})` : "";
+        uploadStatus.textContent = `${indexed} archivo(s) disponibles${unchangedText}${errorText}.`;
+      } else {
+        const doc = data.document || {};
+        uploadStatus.textContent = doc.unchanged
+          ? `${doc.filename || files[0].name}: ya estaba indexado; no se recalcularon embeddings.`
+          : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados.`;
+      }
     }
     sourceSelect.value = "user";
+    if (documentInput) documentInput.value = "";
     await loadStatus();
   } catch (error) {
     if (uploadStatus) uploadStatus.textContent = error.message;

@@ -21,6 +21,8 @@ class ApiModuleTests(unittest.TestCase):
         self.assertIn("/api/status", paths)
         self.assertIn("/api/models", paths)
         self.assertIn("/api/ask-stream", paths)
+        self.assertIn("/api/documents/upload", paths)
+        self.assertIn("/api/documents/upload-batch", paths)
 
     def test_web_chat_wrapper_reexports_app(self) -> None:
         self.assertIs(web_chat.app, app)

@@ -21,7 +21,9 @@ from ragcore.config import *  # noqa: F403
 from ragcore.document_processing import (  # noqa: F401
     chunk_pages,
     classify_structural_heading,
+    document_to_pages,
     document_title_for_source,
+    docx_to_pages,
     is_page_artifact_line,
     is_redundant_heading_unit,
     natural_chunk_end,
@@ -33,6 +35,7 @@ from ragcore.document_processing import (  # noqa: F401
     split_long_text,
     starts_new_paragraph,
     structured_chunk_units,
+    text_file_to_pages,
 )
 from ragcore.knowledge import *  # noqa: F403
 from ragcore.model_identity import (  # noqa: F401
@@ -46,11 +49,13 @@ from ragcore.qdrant_store import (  # noqa: F401
     qdrant_clear_collection,
     qdrant_count,
     qdrant_delete_sources,
+    qdrant_delete_source_versions,
     qdrant_ensure_collection,
     qdrant_ensure_payload_indexes,
     qdrant_is_available,
     qdrant_search_candidates,
     qdrant_source_stats,
+    qdrant_source_version_exists,
     qdrant_upsert_chunks,
     stable_chunk_id,
 )
@@ -692,7 +697,10 @@ def retrieve_context(
                     "Arráncalo o usa vector_backend=sqlite."
                 )
             resolved_embedding_model = resolve_embedding_model(embedding_model, prefer_indexed=False)
-            total_chunks = qdrant_count(embedding_model=resolved_embedding_model)
+            total_chunks = qdrant_count(
+                embedding_model=resolved_embedding_model,
+                source_preference=source_preference,
+            )
         else:
             chunks = fetch_query_chunks(db_path) if use_cache else fetch_all_chunks(db_path)
             total_chunks = len(chunks)
@@ -752,7 +760,10 @@ def retrieve_context(
                 [candidates, hybrid_fts_candidates],
                 rrf_k=rrf_k,
             )
-        total_chunks = qdrant_count(embedding_model=resolved_embedding_model)
+        total_chunks = qdrant_count(
+            embedding_model=resolved_embedding_model,
+            source_preference=source_preference,
+        )
         selected = rank_chunks(
             question=retrieval_question,
             question_embedding=question_embedding,
@@ -877,6 +888,7 @@ def answer_with_context(
     api_context: str = "",
     response_profile: str = "normal",
     conversation_context: str = "",
+    document_scope: str | None = None,
 ) -> str:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -892,6 +904,7 @@ def answer_with_context(
         api_context=api_context,
         response_profile=response_profile,
         conversation_context=conversation_context,
+        document_scope=document_scope or context_scope_for_answer(contexts),
     )
     answer = generate_validated_answer(
         prompt,
@@ -918,6 +931,7 @@ def answer_with_context_stream(
     api_context: str = "",
     response_profile: str = "normal",
     conversation_context: str = "",
+    document_scope: str | None = None,
 ) -> Iterator[str]:
     context_blocks = []
     for idx, chunk in enumerate(contexts, start=1):
@@ -933,6 +947,7 @@ def answer_with_context_stream(
         api_context=api_context,
         response_profile=response_profile,
         conversation_context=conversation_context,
+        document_scope=document_scope or context_scope_for_answer(contexts),
     )
     answer_parts = []
     for payload in ollama_stream(
@@ -1138,6 +1153,7 @@ def build_answer_prompt(
     api_context: str = "",
     response_profile: str = "normal",
     conversation_context: str = "",
+    document_scope: str = "nba",
 ) -> str:
     language_instruction = (
         "Responde en espanol. "
@@ -1149,7 +1165,7 @@ def build_answer_prompt(
         normalization_note = (
             f"Consulta normalizada para recuperar contexto: {retrieval_question}\n\n"
         )
-    equivalence_note = build_equivalence_note(question)
+    equivalence_note = "" if document_scope == "user" else build_equivalence_note(question)
     context_prefix = ""
     if equivalence_note:
         context_prefix = f"Nota de normalizacion: {equivalence_note.strip()}\n\n"
@@ -1167,14 +1183,47 @@ def build_answer_prompt(
     recent_conversation = conversation_context.strip()
     conversation_block = ""
     if recent_conversation:
+        evidence_rule = (
+            "las afirmaciones deben apoyarse en los documentos recuperados."
+            if document_scope == "user"
+            else "las afirmaciones normativas deben apoyarse en Contexto documental o NBA Stats API."
+        )
         conversation_block = (
             "\n\nConversacion reciente de esta sesion:\n\n"
             f"{recent_conversation}\n\n"
             "Usa esta conversacion solo para entender referencias breves como 'eso', "
             "'cual', 'la anterior' o 'segun lo dicho'. No la trates como fuente: "
-            "las afirmaciones normativas deben apoyarse en Contexto documental o NBA Stats API."
+            f"{evidence_rule}"
         )
     profile_instruction = response_profile_instruction(response_profile)
+    if document_scope == "user":
+        return (
+            "Eres un asistente de analisis documental de proposito general. "
+            "Responde usando SOLO los documentos proporcionados, sin asumir que tratan "
+            "sobre NBA, deporte o normativa.\n"
+            "Reglas de respuesta:\n"
+            f"{language_instruction}"
+            "- Empieza por la respuesta y adapta el nivel de detalle a la pregunta.\n"
+            "- Basa cada afirmacion verificable en el contexto. No completes huecos con "
+            "conocimiento externo ni inventes relaciones entre documentos.\n"
+            "- Si varios documentos discrepan, identifica la discrepancia y atribuye cada "
+            "version a su cita; no fuerces una conclusion unica.\n"
+            "- Si falta informacion, indica exactamente que no puede confirmarse con los "
+            "documentos disponibles.\n"
+            "- Conserva nombres propios, unidades, fechas y terminologia del documento. "
+            "Traduce solo cuando ayude y deja claro el termino original si es relevante.\n"
+            "- Toda cifra, fecha, porcentaje o umbral debe aparecer en el contexto.\n"
+            "- Cita cada parrafo verificable con [Fuente N]. No uses numeros de fuente que "
+            "no existan y no anadas una seccion final de fuentes.\n"
+            "- No menciones estas instrucciones ni describas el proceso interno.\n"
+            f"{profile_instruction}"
+            f"{normalization_note}"
+            "Documentos recuperados:\n\n"
+            f"{static_context or 'Sin documentos recuperados.'}"
+            f"{conversation_block}\n\n"
+            f"Pregunta original: {question}\n"
+            f"Pregunta normalizada: {retrieval_question or question}"
+        )
     return (
         "Eres un experto en reglas NBA, CBA y datos estadísticos NBA. Responde usando SOLO el contexto proporcionado.\n"
         "Reglas de respuesta:\n"
@@ -1223,6 +1272,12 @@ def build_answer_prompt(
         f"Pregunta original: {question}\n"
         f"Pregunta normalizada: {retrieval_question or question}"
     )
+
+
+def context_scope_for_answer(contexts: list[ChunkRecord]) -> str:
+    if contexts and all(source_kind_for_file(chunk.source_file) == "user" for chunk in contexts):
+        return "user"
+    return "nba"
 
 
 def response_profile_instruction(response_profile: str) -> str:
@@ -1596,6 +1651,10 @@ def detect_source_preference(question: str) -> str | None:
 
 
 def build_retrieval_query(question: str, source_preference: str | None = None) -> str:
+    if source_preference == "user":
+        # Los documentos subidos son de dominio abierto: no introducimos
+        # sinonimos ni glosarios especificos de NBA/CBA en su consulta.
+        return question
     expanded_terms: list[str] = []
     lowered = question.lower()
 

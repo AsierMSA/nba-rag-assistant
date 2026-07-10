@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -28,6 +32,7 @@ from rag_core import (
     answer_with_context_stream,
     chunk_pages,
     compress_chunk_for_question,
+    document_to_pages,
     embed_texts,
     estimate_query_impact,
     impact_assumptions,
@@ -36,19 +41,18 @@ from rag_core import (
     model_catalog,
     ollama_runtime_config,
     qdrant_count,
-    qdrant_delete_sources,
+    qdrant_delete_source_versions,
     qdrant_ensure_payload_indexes,
     qdrant_is_available,
     qdrant_source_stats,
+    qdrant_source_version_exists,
     qdrant_upsert_chunks,
-    pdf_to_pages,
     resolve_vector_backend,
     resolve_embedding_model,
     response_profile_catalog,
     retrieve_context,
 )
 from ragcore.config import PROJECT_ROOT
-from ragcore.document_processing import normalize_text
 from ragcore.nba_tools import (
     deterministic_api_answer,
     maybe_fetch_nba_api,
@@ -65,7 +69,10 @@ STATUS_CACHE_SECONDS = 3.0
 MAX_CONVERSATION_MESSAGES = 6
 MAX_CONVERSATION_CHARS = 900
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_UPLOAD_FILES = 10
+UPLOAD_READ_BYTES = 1024 * 1024
 UPLOAD_BATCH_SIZE = 32
+SUPPORTED_UPLOAD_SUFFIXES = {".pdf", ".txt", ".md", ".markdown", ".docx"}
 _STATUS_CACHE: tuple[float, dict] | None = None
 _MANAGED_QDRANT: ManagedQdrant | None = None
 
@@ -235,28 +242,53 @@ def safe_upload_name(filename: str) -> str:
 
 
 def text_pages_from_upload(path: Path) -> list[str]:
-    suffix = path.suffix.lower()
-    if suffix == ".pdf":
-        return pdf_to_pages(path)
-    if suffix in {".txt", ".md", ".markdown"}:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        pages = [normalize_text(part) for part in text.split("\f")]
-        return [page for page in pages if page]
-    raise RagError("Formato no soportado. Sube PDF, TXT o Markdown.")
+    try:
+        return document_to_pages(path)
+    except RuntimeError as exc:
+        raise RagError(str(exc)) from exc
 
 
-def index_user_document(path: Path, embedding_model: str) -> dict:
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(UPLOAD_READ_BYTES), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def index_user_document(
+    path: Path,
+    embedding_model: str,
+    *,
+    filename: str | None = None,
+    content_sha256: str | None = None,
+) -> dict:
     if not qdrant_is_available(timeout=0.6):
         raise RagError(
             f"Qdrant no esta disponible en {QDRANT_URL}. "
             "Arranca la API de nuevo o levanta Qdrant antes de subir documentos."
         )
 
+    document_name = safe_upload_name(filename or path.name)
+    source_file = f"user/{document_name}"
+    document_hash = content_sha256 or file_sha256(path)
+    resolved_embedding_model = resolve_embedding_model(embedding_model)
+    version_material = "|".join(
+        (
+            document_hash,
+            resolved_embedding_model,
+            str(INDEX_VERSION),
+            str(DEFAULT_CHUNK_SIZE),
+            str(DEFAULT_CHUNK_OVERLAP),
+        )
+    )
+    document_version = "index:" + hashlib.sha256(
+        version_material.encode("utf-8")
+    ).hexdigest()
     pages = text_pages_from_upload(path)
     if not pages:
         raise RagError("No pude extraer texto util del documento.")
 
-    source_file = f"user/{path.name}"
     chunk_tuples = chunk_pages(
         source_file,
         pages,
@@ -266,12 +298,32 @@ def index_user_document(path: Path, embedding_model: str) -> dict:
     if not chunk_tuples:
         raise RagError("El documento no genero chunks indexables.")
 
-    resolved_embedding_model = resolve_embedding_model(embedding_model)
+    if qdrant_source_version_exists(
+        source_file,
+        document_version,
+        resolved_embedding_model,
+        collection=QDRANT_COLLECTION,
+        index_version=INDEX_VERSION,
+        chunk_size=DEFAULT_CHUNK_SIZE,
+        chunk_overlap=DEFAULT_CHUNK_OVERLAP,
+        expected_chunks=len(chunk_tuples),
+    ):
+        return {
+            "source_file": source_file,
+            "filename": document_name,
+            "pages": len(pages),
+            "chunks": len(chunk_tuples),
+            "embedding_model": resolved_embedding_model,
+            "collection": QDRANT_COLLECTION,
+            "document_version": document_version,
+            "unchanged": True,
+        }
+
     chunks: list[ChunkRecord] = []
     for start in range(0, len(chunk_tuples), UPLOAD_BATCH_SIZE):
         batch = chunk_tuples[start : start + UPLOAD_BATCH_SIZE]
         texts = [item[3] for item in batch]
-        titles = [path.name for _ in batch]
+        titles = [document_name for _ in batch]
         embeddings = embed_texts(
             texts,
             model=resolved_embedding_model,
@@ -290,7 +342,6 @@ def index_user_document(path: Path, embedding_model: str) -> dict:
                 )
             )
 
-    qdrant_delete_sources([source_file], collection=QDRANT_COLLECTION)
     qdrant_upsert_chunks(
         chunks,
         embedding_model=resolved_embedding_model,
@@ -298,16 +349,98 @@ def index_user_document(path: Path, embedding_model: str) -> dict:
         chunk_size=DEFAULT_CHUNK_SIZE,
         chunk_overlap=DEFAULT_CHUNK_OVERLAP,
         collection=QDRANT_COLLECTION,
+        document_version=document_version,
+        extra_payload={
+            "original_filename": document_name,
+            "content_sha256": document_hash,
+            "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        },
     )
+    cleanup_warning = ""
+    try:
+        qdrant_delete_source_versions(
+            source_file,
+            keep_version=document_version,
+            collection=QDRANT_COLLECTION,
+        )
+    except Exception as exc:  # noqa: BLE001
+        cleanup_warning = (
+            "La nueva version esta indexada, pero no se pudieron limpiar "
+            f"versiones anteriores: {exc}"
+        )
     invalidate_status_cache()
     return {
         "source_file": source_file,
-        "filename": path.name,
+        "filename": document_name,
         "pages": len(pages),
         "chunks": len(chunks),
         "embedding_model": resolved_embedding_model,
         "collection": QDRANT_COLLECTION,
+        "document_version": document_version,
+        "unchanged": False,
+        "warning": cleanup_warning,
     }
+
+
+async def stage_upload(file: UploadFile) -> tuple[str, Path, int, str]:
+    filename = safe_upload_name(file.filename or "")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SUPPORTED_UPLOAD_SUFFIXES:
+        raise RagError("Formato no soportado. Sube PDF, TXT, Markdown o DOCX.")
+
+    staging_dir = UPLOAD_DIR / ".staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged = staging_dir / f"{uuid.uuid4().hex}{suffix}"
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with staged.open("wb") as stream:
+            while True:
+                block = await file.read(UPLOAD_READ_BYTES)
+                if not block:
+                    break
+                size += len(block)
+                if size > MAX_UPLOAD_BYTES:
+                    raise RagError("El documento supera el limite de 15 MB.")
+                digest.update(block)
+                stream.write(block)
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+    if size == 0:
+        staged.unlink(missing_ok=True)
+        raise RagError("El archivo esta vacio.")
+    return filename, staged, size, digest.hexdigest()
+
+
+async def persist_and_index_upload(file: UploadFile, embedding_model: str) -> dict:
+    filename, staged, size, content_sha256 = await stage_upload(file)
+    target = UPLOAD_DIR / filename
+    try:
+        result = index_user_document(
+            staged,
+            embedding_model,
+            filename=filename,
+            content_sha256=content_sha256,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(staged, target)
+        except OSError as exc:
+            result["warning"] = (
+                str(result.get("warning") or "")
+                + " El indice se actualizo, pero no se pudo guardar la copia local: "
+                + str(exc)
+            ).strip()
+            staged.unlink(missing_ok=True)
+        result["bytes"] = size
+        return result
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -> bool:
@@ -672,6 +805,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             api_context="" if mixed_direct_api_answer else api_context,
             response_profile=response_profile,
             conversation_context=conversation_context,
+            document_scope="user" if source == "user" else None,
         ):
             yield ndjson_event({"type": "token", "token": token})
         if mixed_direct_api_answer:
@@ -754,21 +888,66 @@ async def api_upload_document(
     embedding_model: str = Form(default=DEFAULT_EMBED_MODEL),
 ) -> dict:
     try:
-        filename = safe_upload_name(file.filename or "")
-        if Path(filename).suffix.lower() not in {".pdf", ".txt", ".md", ".markdown"}:
-            raise RagError("Formato no soportado. Sube PDF, TXT o Markdown.")
-
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        target = UPLOAD_DIR / filename
-        data = await file.read(MAX_UPLOAD_BYTES + 1)
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise RagError("El documento supera el limite de 15 MB.")
-        if not data:
-            raise RagError("El archivo esta vacio.")
-        target.write_bytes(data)
-        return {"ok": True, "document": index_user_document(target, embedding_model)}
+        return {
+            "ok": True,
+            "document": await persist_and_index_upload(file, embedding_model),
+        }
     except RagError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/documents/upload-batch", tags=["rag"])
+async def api_upload_documents_batch(
+    files: list[UploadFile] = File(...),
+    embedding_model: str = Form(default=DEFAULT_EMBED_MODEL),
+) -> dict:
+    if not files:
+        raise HTTPException(status_code=400, detail="Selecciona al menos un documento.")
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Se permiten como maximo {MAX_UPLOAD_FILES} archivos por lote.",
+        )
+    safe_names = [safe_upload_name(file.filename or "") for file in files]
+    duplicate_names = sorted(
+        name for name in set(safe_names) if safe_names.count(name) > 1
+    )
+    if duplicate_names:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "El lote contiene nombres de archivo duplicados: "
+                + ", ".join(duplicate_names)
+            ),
+        )
+
+    documents: list[dict] = []
+    errors: list[dict] = []
+    for file in files:
+        original_name = file.filename or "documento"
+        try:
+            documents.append(await persist_and_index_upload(file, embedding_model))
+        except RagError as exc:
+            errors.append({"filename": original_name, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(
+                {
+                    "filename": original_name,
+                    "error": f"Error inesperado al indexar: {exc}",
+                }
+            )
+    invalidate_status_cache()
+    unchanged = sum(bool(document.get("unchanged")) for document in documents)
+    return {
+        "ok": not errors,
+        "documents": documents,
+        "errors": errors,
+        "indexed": len(documents),
+        "updated": len(documents) - unchanged,
+        "unchanged": unchanged,
+        "failed": len(errors),
+    }
 
 
 @app.post("/api/ask-stream", tags=["rag"])

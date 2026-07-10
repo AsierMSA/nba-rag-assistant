@@ -9,6 +9,7 @@ data/*.sqlite3
 data/qdrant/
 data/qdrant-web.log
 data/extracted/
+data/uploads/
 tools/qdrant/
 tools/docker/
 .qdrant-initialized

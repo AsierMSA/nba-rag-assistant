@@ -17,6 +17,8 @@ ingesta, recuperación, generación, herramientas NBA y frontend.
 - Embeddings con `google:auto-free` por defecto, usando Gemini free tier si hay
   `GEMINI_API_KEY`, con fallback local a modelos de Ollama.
 - Backend vectorial Qdrant recomendado y SQLite como respaldo simple.
+- Subida incremental de documentos propios a Qdrant en PDF, TXT, Markdown y
+  DOCX, con lotes, deduplicacion por contenido y reemplazo seguro de versiones.
 - Recuperación híbrida: vectorial más SQLite FTS5, fusionada con Reciprocal Rank
   Fusion.
 - MMR para diversidad de contexto, rerank LLM opcional y reranker especializado
@@ -437,7 +439,7 @@ La UI está en `web/` y habla con `/api/ask-stream`. Permite:
 - modo respuesta;
 - modo solo fuentes;
 - comparación reglas/CBA;
-- selección de fuente `auto`, `rules` o `cba`;
+- selección de fuente `auto`, `rules`, `cba` o documentos subidos;
 - selección de modelo de chat y embeddings;
 - control de `top-k` y tamaño de contexto;
 - activación de rerank LLM;
@@ -447,6 +449,32 @@ La UI está en `web/` y habla con `/api/ask-stream`. Permite:
 - estado de índice y Qdrant;
 - diagnóstico de aceleración local;
 - contador de impacto ambiental estimado.
+
+### Documentos propios y escalabilidad
+
+La UI permite seleccionar hasta 10 archivos por lote. Cada archivo se lee en
+bloques de 1 MB con un limite individual de 15 MB, por lo que la API no necesita
+cargar el fichero completo en memoria. Los formatos admitidos son PDF, TXT,
+Markdown y DOCX; este ultimo se procesa localmente sin depender de Microsoft
+Word.
+
+El flujo de indexado protege el corpus ya funcional:
+
+1. Guarda la subida en un area temporal y calcula SHA-256 durante el streaming.
+2. Si la misma version, modelo de embedding y configuracion de chunking ya estan
+   en Qdrant, evita recalcular embeddings.
+3. Genera y confirma todos los puntos de la nueva version con IDs versionados.
+4. Solo despues elimina los puntos de versiones anteriores del mismo archivo.
+5. Conserva sin cambios los IDs historicos del CBA y el reglamento NBA.
+
+Los documentos propios usan un prompt documental de dominio abierto. No se les
+aplican supuestos, sinonimos ni instrucciones especificas de NBA/CBA. Qdrant
+devuelve tambien los vectores de los candidatos para que MMR diversifique de
+verdad los fragmentos elegidos cuando hay varios documentos.
+
+La copia local se guarda en `data/uploads/`, excluida de Git para evitar publicar
+documentos privados por accidente. El diseño se detalla en
+`docs/tfm/escalabilidad_documental.md`.
 
 Ejemplos de preguntas:
 
@@ -480,6 +508,9 @@ Endpoints:
 - `GET /api/status`: estado del índice, backend vectorial, Qdrant, runtime
   Ollama, aceleración e impacto.
 - `GET /api/models`: modelos detectados, sugeridos y perfiles.
+- `POST /api/documents/upload`: subida compatible de un documento.
+- `POST /api/documents/upload-batch`: indexado secuencial de hasta 10 documentos,
+  con resultados y errores independientes por archivo.
 - `POST /api/ask-stream`: respuesta streaming en NDJSON.
 
 Payload principal de `POST /api/ask-stream`:
