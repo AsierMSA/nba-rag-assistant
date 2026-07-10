@@ -51,12 +51,35 @@ Generacion:
 
 Para retrieval se usan los casos de `config/retrieval_eval.json`.
 
+El conjunto ampliado contiene 14 consultas y separa dificultad y fenómeno
+evaluado (`definition`, `paraphrase`, `comparison`, `bilingual`, `temporal` y
+`adversarial`). Esta estratificación evita que una media global alta oculte
+fallos sistemáticos en reformulaciones, consultas inglés/español o premisas
+incorrectas.
+
 - `Hit@k`: al menos un chunk relevante aparece en el top-k.
 - `Precision@k`: proporcion de chunks relevantes en el top-k.
 - `Context Recall`: proporcion de terminos esperados presentes en el contexto recuperado.
 - `MRR`: posicion del primer chunk relevante.
 - `nDCG`: calidad del orden del ranking.
 - `Pass rate estricto`: casos que cumplen fuente y todos los terminos esperados.
+- IC bootstrap del 95 %: incertidumbre de las métricas macro al remuestrear
+  consultas con una semilla reproducible.
+- Latencia p50/p95: rendimiento típico y de cola.
+- Comparación pareada: victorias, empates y derrotas por consulta frente a
+  SQLite FTS5/BM25, además del delta de cada métrica.
+
+El comando recomendado para generar artefactos reutilizables en la memoria es:
+
+```bash
+python scripts/evaluate_retrieval.py --vector-backend qdrant --compare-fts \
+  --request-delay 0 --json-out data/benchmark_retrieval.json \
+  --markdown-out data/benchmark_retrieval.md
+```
+
+También se soportan ablaciones controladas con `--no-hybrid`, `--no-mmr`,
+`--mmr-lambda`, `--fts-candidates` y `--rrf-k`. Esto permite atribuir las mejoras
+a componentes concretos en lugar de comparar solo el sistema completo.
 
 Para QA se usan los casos de `config/qa_eval.json`.
 
@@ -79,6 +102,11 @@ aunque reciban el mismo prompt.
 ## Resultados
 
 ### Retrieval RAG con Qdrant + Gemini
+
+> Los resultados numéricos de esta sección corresponden al conjunto histórico
+> de 8 casos ejecutado el 4 de julio de 2026. Tras ampliar el benchmark a 14
+> casos deben regenerarse con el comando anterior antes de usarlos como
+> resultado final de la memoria.
 
 Comando:
 

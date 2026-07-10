@@ -607,6 +607,24 @@ Retrieval documental:
 ```bash
 python scripts/evaluate_retrieval.py
 python scripts/evaluate_retrieval.py --vector-backend qdrant --request-delay 1
+python scripts/evaluate_retrieval.py --vector-backend qdrant --compare-fts \
+  --json-out data/benchmark_retrieval.json \
+  --markdown-out data/benchmark_retrieval.md
+```
+
+El benchmark valida el esquema de casos, calcula `Hit@k`, `Precision@k`,
+`Context Recall`, `MRR` y `nDCG` con relevancia graduada, muestra latencias
+media/p50/p95, agrega resultados por dificultad y etiqueta, e incluye intervalos
+bootstrap del 95 %. `--compare-fts` ejecuta una comparación pareada contra la
+baseline lexical FTS5. Los informes JSON y Markdown registran la configuración
+exacta y el resultado de cada consulta.
+
+Para estudios de ablación se pueden desactivar componentes por separado:
+
+```bash
+python scripts/evaluate_retrieval.py --vector-backend qdrant --no-hybrid
+python scripts/evaluate_retrieval.py --vector-backend qdrant --no-mmr
+python scripts/evaluate_retrieval.py --vector-backend qdrant --mmr-lambda 0.5 --rrf-k 30
 ```
 
 QA completo, con respuesta generada y validación de citas:
@@ -633,7 +651,8 @@ python scripts/evaluate_nba_planner.py --json-out data/nba_planner_report.json
 
 Casos de evaluación:
 
-- `config/retrieval_eval.json`: fuente y términos esperados en chunks.
+- `config/retrieval_eval.json`: fuente y términos esperados, dificultad y
+  etiquetas. Incluye consultas directas, paráfrasis, bilingües y adversariales.
 - `config/qa_eval.json`: fuente, páginas, términos esperados, términos
   prohibidos y citas.
 - `config/nba_planner_eval.json`: intent, equipo, jugador, ronda, conferencia,

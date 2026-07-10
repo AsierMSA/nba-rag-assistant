@@ -4,6 +4,8 @@
     "question": "El CBA que tengo esta vigente?",
     "source": "cba",
     "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["cba", "temporal", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["2017 CBA", "Agreement", "June 28, 2023"]
   },
@@ -12,6 +14,8 @@
     "question": "Que dice el CBA sobre el salary cap?",
     "source": "cba",
     "top_k": 3,
+    "difficulty": "easy",
+    "tags": ["cba", "definition", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["Salary Cap"]
   },
@@ -20,6 +24,8 @@
     "question": "Que pasa si un equipo excede el limite salarial?",
     "source": "cba",
     "top_k": 4,
+    "difficulty": "hard",
+    "tags": ["cba", "paraphrase", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["Team Salary does not exceed the Salary Cap plus", "Exceptions"]
   },
@@ -28,6 +34,8 @@
     "question": "A que se refiere el CBA con bargain?",
     "source": "cba",
     "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["cba", "terminology", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["collective bargaining", "NBA and the Players Association"]
   },
@@ -36,6 +44,8 @@
     "question": "Compara luxury tax y salary cap en el CBA",
     "source": "cba",
     "top_k": 5,
+    "difficulty": "hard",
+    "tags": ["cba", "comparison", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["Tax Level", "Salary Cap"]
   },
@@ -44,6 +54,8 @@
     "question": "Que es una violacion de pasos segun las reglas NBA?",
     "source": "rules",
     "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["rules", "paraphrase", "spanish"],
     "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
     "must_terms": ["Traveling", "pivot"]
   },
@@ -52,6 +64,8 @@
     "question": "Que dice la regla del reloj de posesion?",
     "source": "rules",
     "top_k": 3,
+    "difficulty": "easy",
+    "tags": ["rules", "definition", "spanish"],
     "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
     "must_terms": ["shot clock"]
   },
@@ -60,6 +74,68 @@
     "question": "Que dice el CBA sobre qualifying offer?",
     "source": "cba",
     "top_k": 3,
+    "difficulty": "easy",
+    "tags": ["cba", "definition", "english-term"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Qualifying Offer"]
+  },
+  {
+    "id": "traveling_english",
+    "question": "What is a traveling violation under NBA rules?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["rules", "bilingual", "definition"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Traveling", "pivot"]
+  },
+  {
+    "id": "traveling_false_premise",
+    "question": "La NBA permite siempre dar tres pasos sin botar, verdad?",
+    "source": "rules",
+    "top_k": 4,
+    "difficulty": "hard",
+    "tags": ["rules", "adversarial", "spanish"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Traveling", "pivot"]
+  },
+  {
+    "id": "luxury_tax_english",
+    "question": "How is the luxury tax threshold different from the salary cap?",
+    "source": "cba",
+    "top_k": 5,
+    "difficulty": "hard",
+    "tags": ["cba", "bilingual", "comparison"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Tax Level", "Salary Cap"]
+  },
+  {
+    "id": "salary_cap_exceptions",
+    "question": "Que excepciones permiten fichar aunque se supere el salary cap?",
+    "source": "cba",
+    "top_k": 5,
+    "difficulty": "hard",
+    "tags": ["cba", "paraphrase", "spanish"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Exceptions", "Salary Cap"]
+  },
+  {
+    "id": "shot_clock_english",
+    "question": "When must a shot leave the player's hand before the clock expires?",
+    "source": "rules",
+    "top_k": 4,
+    "difficulty": "hard",
+    "tags": ["rules", "bilingual", "paraphrase"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["shot clock"]
+  },
+  {
+    "id": "qualifying_offer_paraphrase",
+    "question": "Que oferta debe recibir un jugador para poder ser agente libre restringido?",
+    "source": "cba",
+    "top_k": 4,
+    "difficulty": "hard",
+    "tags": ["cba", "paraphrase", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["Qualifying Offer"]
   }
