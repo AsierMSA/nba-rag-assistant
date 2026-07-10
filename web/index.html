@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=20260525-layout1">
+    <link rel="stylesheet" href="/static/style.css?v=20260710-natural-chat">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   </head>
   <body>
@@ -133,7 +133,7 @@
             </button>
             <div>
               <h2>Asistente Normativo NBA</h2>
-              <p id="retrievalLine">Sesión local</p>
+              <p id="retrievalLine"><span class="status-dot"></span> Listo para consultar</p>
             </div>
           </div>
           <div class="topbar-actions">
@@ -161,34 +161,34 @@
             <p class="welcome-subtitle">Pregunta sobre reglas de juego de la NBA, el convenio colectivo (CBA) o estadísticas en vivo.</p>
           </div>
           <div class="suggestions-grid" id="suggestionsGrid">
-            <div class="suggestion-card" data-prompt="Que es una violacion de pasos segun las reglas NBA?">
+            <button class="suggestion-card" type="button" data-prompt="¿Qué es una violación de pasos según las reglas NBA?">
               <span class="suggestion-icon">🏀</span>
               <div class="suggestion-content">
                 <h3>Reglas de Juego</h3>
                 <p>¿Qué es una violación de pasos según el reglamento oficial?</p>
               </div>
-            </div>
-            <div class="suggestion-card" data-prompt="Que dice el CBA sobre el salary cap?">
+            </button>
+            <button class="suggestion-card" type="button" data-prompt="¿Qué dice el CBA sobre el salary cap?">
               <span class="suggestion-icon">💰</span>
               <div class="suggestion-content">
                 <h3>Salary Cap</h3>
                 <p>¿Cómo funciona el límite salarial según el CBA vigente?</p>
               </div>
-            </div>
-            <div class="suggestion-card" data-prompt="Explica first apron y second apron en el CBA.">
+            </button>
+            <button class="suggestion-card" type="button" data-prompt="Explica el first apron y el second apron según el CBA.">
               <span class="suggestion-icon">📊</span>
               <div class="suggestion-content">
                 <h3>Aprons de Lujo</h3>
                 <p>Diferencias entre el primer y segundo apron en impuestos.</p>
               </div>
-            </div>
-            <div class="suggestion-card" data-prompt="stats de LeBron James esta temporada">
+            </button>
+            <button class="suggestion-card" type="button" data-prompt="¿Cuáles son las estadísticas de LeBron James esta temporada?">
               <span class="suggestion-icon">⚡</span>
               <div class="suggestion-content">
                 <h3>Estadísticas Vivas</h3>
                 <p>Consulta las estadísticas y promedios actuales de LeBron James.</p>
               </div>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -205,7 +205,10 @@
         <!-- Floating Composer Box -->
         <div class="composer-container">
           <form id="chatForm" class="composer">
-            <textarea id="questionInput" rows="1" placeholder="Pregunta sobre normativa o datos de la NBA... (Ctrl+Enter para enviar)" required></textarea>
+            <textarea id="questionInput" rows="1" placeholder="Pregunta sobre reglas, CBA o datos NBA…" aria-label="Escribe tu pregunta" required></textarea>
+            <button id="stopButton" class="stop-button" type="button" title="Detener respuesta" aria-label="Detener respuesta" hidden>
+              <span aria-hidden="true"></span>
+            </button>
             <button id="sendButton" type="submit" title="Enviar pregunta" aria-label="Enviar">
               <svg class="send-icon" viewBox="0 0 24 24" width="24" height="24">
                 <path d="M2,21L23,12L2,3V10L17,12L2,14V21Z" />
@@ -223,6 +226,6 @@
         </div>
       </section>
     </main>
-    <script src="/static/app.js?v=20260607-session-memory" defer></script>
+    <script src="/static/app.js?v=20260710-natural-chat" defer></script>
   </body>
 </html>

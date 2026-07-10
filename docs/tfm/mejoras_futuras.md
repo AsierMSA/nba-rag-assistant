@@ -5,6 +5,17 @@ presentar el proyecto como incompleto, sino demostrar capacidad critica: el
 sistema ya valida una arquitectura RAG hibrida, pero hay lineas claras de mejora
 para hacerlo mas robusto, evaluable y mantenible.
 
+## Estado de implementacion
+
+Ya se han aplicado tres medidas del bloque prioritario: los perfiles de respuesta
+usan temperatura `0.0`, la salida se valida antes de publicarse para detectar
+respuestas vacias, truncadas y citas ausentes o fuera de rango, y el sistema
+regenera automaticamente una vez cuando falla esa validacion. El numero de
+reintentos se puede ajustar con `RAG_ANSWER_REGENERATION_ATTEMPTS` (entre 0 y 2).
+Quedan como trabajo futuro la comparativa experimental de modelos y una
+comprobacion semantica capaz de detectar contradicciones, no solo defectos
+estructurales.
+
 ## Prioridad alta: mejorar la generacion final
 
 La evaluacion muestra que la recuperacion documental funciona de forma muy
@@ -159,3 +170,69 @@ el conjunto de evaluacion y optimizar la seleccion de contexto mediante rerankin
 Adicionalmente, el sistema podria evolucionar mediante versionado de fuentes,
 mejor observabilidad, cache para la NBA API y una interfaz que haga mas visible
 la trazabilidad de cada respuesta.
+
+## Propuesta para llevar el TFM al estado del arte
+
+La aportacion mas defendible no seria sumar componentes sin medirlos, sino
+convertir el proyecto en un estudio reproducible de RAG juridico-deportivo. Se
+propone esta hoja de ruta, ordenada por valor experimental:
+
+1. **Benchmark NBA experto y descomposicion de errores.** Construir entre 100 y
+   200 preguntas anotadas con respuesta, articulos/paginas de evidencia, tipo de
+   razonamiento y dificultad. Medir retrieval (`Recall@k`, `MRR`, `nDCG`),
+   generacion (correccion, completitud y fidelidad), citas (precision y recall de
+   afirmaciones) y abstencion. Usar intervalos de confianza y separar fallos de
+   recuperacion de fallos del LLM.
+2. **RAG adaptativo y correctivo.** Incorporar un estimador de calidad de la
+   evidencia. Si la confianza es alta, responder; si es intermedia, reformular la
+   consulta y recuperar de nuevo; si es baja, abstenerse de forma explicita. Esta
+   linea adapta Self-RAG y CRAG al dominio cerrado NBA sin recurrir a busqueda web.
+3. **Verificacion de citas a nivel de afirmacion.** Segmentar la respuesta en
+   claims y usar un modelo NLI local para clasificar cada pareja
+   `afirmacion-evidencia` como soportada, contradictoria o no demostrada. Solo se
+   publica una respuesta cuando todas las afirmaciones verificables tienen apoyo;
+   en caso contrario, se corrige o se abstiene.
+4. **Chunking enriquecido con estructura juridica.** Representar explicitamente
+   `documento > articulo/regla > seccion > apartado > temporada/version` y anadir
+   a cada chunk un resumen breve del documento o seccion. Compararlo con el
+   chunking actual mediante una ablacion. Esta variante es especialmente
+   adecuada para evitar recuperar una regla parecida del documento equivocado.
+5. **Recuperacion jerarquica o grafo para preguntas multihop.** Crear un grafo de
+   conceptos NBA (Salary Cap, Tax Level, aprons, excepciones, temporadas) y sus
+   relaciones con articulos y reglas. Activarlo solo para preguntas que exijan
+   conectar varias secciones; mantener el RAG hibrido para consultas locales.
+6. **Comprension multimodal de PDFs.** Indexar tablas y figuras conservando
+   coordenadas y estructura, no solo el texto extraido. Comparar texto, imagen y
+   fusion texto-imagen en preguntas sobre umbrales, calendarios o tablas del CBA.
+7. **Seguridad y robustez adversarial.** Crear casos con instrucciones maliciosas
+   dentro de documentos, evidencia contradictoria, chunks irrelevantes muy
+   similares y versiones antiguas. Medir si el sistema respeta la jerarquia de
+   fuentes y mantiene su capacidad de abstencion.
+
+### Experimento central recomendado
+
+El nucleo de la memoria podria ser una comparacion factorial con cuatro sistemas:
+
+- Baseline vectorial.
+- Recuperacion hibrida (dense + FTS5 + RRF).
+- Hibrida + reranker.
+- Hibrida + reranker + controlador adaptativo + verificador de citas.
+
+Se mantendrian fijos el corpus y el modelo generador. Despues se repetiria el
+mejor pipeline con dos modelos locales para separar el efecto de retrieval del
+efecto del LLM. La hipotesis principal seria que el controlador adaptativo y la
+verificacion aumentan fidelidad y precision de citas, a cambio de una latencia
+moderada, sin degradar significativamente la relevancia de respuesta.
+
+### Referencias de partida
+
+- [Self-RAG](https://arxiv.org/abs/2310.11511)
+- [Corrective RAG](https://arxiv.org/abs/2401.15884)
+- [RAPTOR](https://arxiv.org/abs/2401.18059)
+- [GraphRAG](https://www.microsoft.com/en-us/research/project/graphrag/publications/)
+- [RAGAS](https://aclanthology.org/2024.eacl-demo.16/)
+- [ARES](https://aclanthology.org/2024.naacl-long.20/)
+- [VeriCite](https://arxiv.org/abs/2510.11394)
+- [Legal RAG Bench](https://arxiv.org/abs/2603.01710)
+- [Summary-Augmented Chunking juridico](https://aclanthology.org/2025.nllp-1.3/)
+- [SafeRAG](https://aclanthology.org/2025.acl-long.230/)

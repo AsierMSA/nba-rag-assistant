@@ -487,6 +487,10 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
         conversation_context = conversation_context_text(conversation_history)
         effective_question = contextualize_question(question, conversation_history)
 
+        yield ndjson_event(
+            {"type": "progress", "stage": "understanding", "message": "Entendiendo tu pregunta"}
+        )
+
         mode = payload.mode.strip() or "answer"
         response_profile = payload.response_profile.strip() or "normal"
         profile_catalog = response_profile_catalog()
@@ -536,6 +540,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 raise RagError("mmrLambda debe ser un numero entre 0 y 1.")
             extra_kwargs["mmr_lambda"] = float(payload.mmr_lambda)
 
+        yield ndjson_event(
+            {"type": "progress", "stage": "sources", "message": "Buscando la mejor evidencia"}
+        )
         api_started_at = time.perf_counter()
         api_results = [] if source == "user" else maybe_fetch_nba_api(effective_question)
         api_elapsed = time.perf_counter() - api_started_at
@@ -644,6 +651,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             )
             return
 
+        yield ndjson_event(
+            {"type": "progress", "stage": "writing", "message": "Redactando una respuesta precisa"}
+        )
         generation_started_at = time.perf_counter()
         mixed_direct_api_answer = direct_api_answer if direct_api_answer and contexts else ""
         generation_for_model = dict(generation_overrides)

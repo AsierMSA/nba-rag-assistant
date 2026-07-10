@@ -76,6 +76,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -662,7 +666,7 @@ input:focus {
 
 .suggestions-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
   gap: 16px;
   width: 100%;
   margin-top: 10px;
@@ -679,6 +683,8 @@ input:focus {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  color: inherit;
+  font: inherit;
 }
 
 .suggestion-card:hover {
@@ -882,6 +888,47 @@ input:focus {
   padding-top: 6px;
 }
 
+.thinking-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--teal);
+  box-shadow: 0 0 0 3px var(--teal-soft);
+}
+
+.answer-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.answer-actions button {
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.answer-actions button:hover {
+  color: var(--ink);
+  border-color: var(--focus);
+  background: var(--field);
+}
+
 .shimmer-line {
   height: 14px;
   border-radius: 4px;
@@ -935,14 +982,15 @@ input:focus {
   padding: 10px 14px;
 }
 
-.answer-sources strong {
+.answer-sources summary {
   display: block;
   font-size: 11px;
-  text-transform: uppercase;
   color: var(--ink);
-  margin-bottom: 6px;
+  cursor: pointer;
   letter-spacing: 0.3px;
 }
+
+.answer-sources[open] summary { margin-bottom: 8px; }
 
 .answer-sources ol {
   margin: 0;
@@ -1088,6 +1136,17 @@ input:focus {
 .composer button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.composer .stop-button {
+  background: var(--nba-red);
+}
+
+.stop-button span {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: #fff;
 }
 
 .send-icon {
@@ -1276,10 +1335,16 @@ input:focus {
   }
   
   .suggestions-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   
   .message-content {
     max-width: 90%;
+  }
+}
+
+@media (max-width: 560px) {
+  .suggestions-grid {
+    grid-template-columns: 1fr;
   }
 }

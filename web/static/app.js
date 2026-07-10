@@ -21,6 +21,7 @@ const uploadButton = document.querySelector("#uploadButton");
 const uploadStatus = document.querySelector("#uploadStatus");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
+const stopButton = document.querySelector("#stopButton");
 
 // New layout selectors
 const sidebarToggle = document.querySelector("#sidebarToggle");
@@ -33,6 +34,7 @@ const composerContainer = document.querySelector(".composer-container");
 let totalWaterSavedMl = 0;
 let isStreaming = false;
 let conversationHistory = [];
+let activeRequestController = null;
 
 let PROFILE_PRESETS = {
   fast: {
@@ -41,38 +43,38 @@ let PROFILE_PRESETS = {
     maxChunkChars: 320,
     maxPredict: 120,
     numCtx: 1024,
-    temperature: 0.05,
+    temperature: 0.0,
     rerank: false,
     hint: "Respuesta breve con menos contexto y menor coste local.",
   },
   normal: {
     model: "gemma3:4b",
-    topK: 3,
-    maxChunkChars: 520,
-    maxPredict: 280,
-    numCtx: 2048,
-    temperature: 0.08,
+    topK: 4,
+    maxChunkChars: 640,
+    maxPredict: 420,
+    numCtx: 3072,
+    temperature: 0.0,
     rerank: false,
     hint: "Equilibrio entre precisión, fuentes y latencia.",
   },
   precise: {
     model: "gemma3:4b",
-    topK: 5,
-    maxChunkChars: 780,
-    maxPredict: 560,
-    numCtx: 3072,
-    temperature: 0.05,
-    rerank: false,
+    topK: 6,
+    maxChunkChars: 860,
+    maxPredict: 640,
+    numCtx: 4096,
+    temperature: 0.0,
+    rerank: true,
     hint: "Más contexto para comparaciones o preguntas legales.",
   },
   expert: {
     model: "gemma3:4b",
-    topK: 7,
-    maxChunkChars: 980,
-    maxPredict: 760,
-    numCtx: 4096,
-    temperature: 0.03,
-    rerank: false,
+    topK: 8,
+    maxChunkChars: 1100,
+    maxPredict: 900,
+    numCtx: 6144,
+    temperature: 0.0,
+    rerank: true,
     hint: "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
   },
   gemma4: {
@@ -81,8 +83,8 @@ let PROFILE_PRESETS = {
     maxChunkChars: 640,
     maxPredict: 420,
     numCtx: 4096,
-    temperature: 0.05,
-    rerank: false,
+    temperature: 0.0,
+    rerank: true,
     hint: "Perfil experimental Gemma 4 E2B; más pesado en disco, pero razonable para probar en 16 GB de RAM.",
   },
 };
@@ -253,7 +255,7 @@ function addMessage(role, text = "") {
   const body = document.createElement("div");
   body.className = "message-body markdown-body";
   if (role === "assistant" && typeof marked !== "undefined" && text) {
-    body.innerHTML = marked.parse(text);
+    renderMarkdown(body, text);
   } else {
     body.textContent = text;
   }
@@ -265,6 +267,26 @@ function addMessage(role, text = "") {
   scrollChatToBottom({ force: true });
   body.messageArticle = article;
   return body;
+}
+
+function renderMarkdown(target, markdown) {
+  if (typeof marked === "undefined") {
+    target.textContent = markdown;
+    return;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = marked.parse(markdown);
+  template.content.querySelectorAll("script, iframe, object, embed, style").forEach((node) => node.remove());
+  template.content.querySelectorAll("*").forEach((node) => {
+    for (const attribute of [...node.attributes]) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim().toLowerCase();
+      if (name.startsWith("on") || ((name === "href" || name === "src") && value.startsWith("javascript:"))) {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  });
+  target.replaceChildren(template.content.cloneNode(true));
 }
 
 function setThinking(body, text = "Pensando") {
@@ -279,6 +301,10 @@ function setThinking(body, text = "Pensando") {
   // Shimmer effect container
   const loader = document.createElement("div");
   loader.className = "shimmer-loader";
+  const label = document.createElement("div");
+  label.className = "thinking-label";
+  label.textContent = text;
+  loader.appendChild(label);
   for (let i = 0; i < 3; i++) {
     const line = document.createElement("div");
     line.className = "shimmer-line";
@@ -322,11 +348,57 @@ function rememberConversation(question, answer) {
 function setBusy(isBusy) {
   sendButton.disabled = isBusy;
   questionInput.disabled = isBusy;
+  if (stopButton) stopButton.hidden = !isBusy;
+}
+
+function renderAnswerActions(body, answer) {
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (!contentWrap || contentWrap.querySelector(".answer-actions") || !answer.trim()) return;
+  const actions = document.createElement("div");
+  actions.className = "answer-actions";
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copiar";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(answer);
+      copy.textContent = "Copiado";
+      window.setTimeout(() => { copy.textContent = "Copiar"; }, 1400);
+    } catch (_) {
+      copy.textContent = "No se pudo copiar";
+    }
+  });
+
+  const sources = document.createElement("button");
+  sources.type = "button";
+  sources.textContent = "Ver evidencia";
+  sources.addEventListener("click", () => {
+    if (!sourceContainer) return;
+    sourceContainer.open = true;
+    sourceContainer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  actions.append(copy, sources);
+  contentWrap.appendChild(actions);
 }
 
 function setUploadBusy(isBusy) {
   if (uploadButton) uploadButton.disabled = isBusy;
   if (documentInput) documentInput.disabled = isBusy;
+}
+
+function friendlyError(message) {
+  const text = String(message || "No se pudo completar la consulta.");
+  if (text.includes("Ollama no esta instalado") || text.includes("Ollama no está instalado")) {
+    return "El modelo local no está disponible. Inicia Ollama o revisa su configuración y vuelve a intentarlo.";
+  }
+  if (text.includes("No hay chunks indexados")) {
+    return "Todavía no hay documentos indexados. Carga el corpus antes de hacer una consulta normativa.";
+  }
+  if (text.includes("Qdrant no")) {
+    return "La base documental no está disponible ahora mismo. Inicia Qdrant o usa el índice SQLite.";
+  }
+  return text;
 }
 
 function renderApiResults(apiResults = []) {
@@ -614,10 +686,10 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   timing.textContent = timingParts.join(" · ");
   footer.appendChild(timing);
 
-  const sourceList = document.createElement("div");
+  const sourceList = document.createElement("details");
   sourceList.className = "answer-sources";
-  const sourceTitle = document.createElement("strong");
-  sourceTitle.textContent = "Fuentes";
+  const sourceTitle = document.createElement("summary");
+  sourceTitle.textContent = `Fuentes utilizadas (${contexts.length + apiResults.length})`;
   sourceList.appendChild(sourceTitle);
 
   if (!contexts.length && !apiResults.length) {
@@ -835,12 +907,14 @@ async function ask(question) {
   if (sourceContainer) sourceContainer.style.display = "none";
   updateFloatingLayout();
   setBusy(true);
+  activeRequestController = new AbortController();
 
   try {
     const response = await fetch("/api/ask-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payloadFor(question)),
+      signal: activeRequestController.signal,
     });
     if (!response.body) {
       throw new Error("Respuesta sin streaming.");
@@ -863,7 +937,10 @@ async function ask(question) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "meta") {
+        if (event.type === "progress") {
+          setThinking(assistantBody, event.message || "Preparando la respuesta");
+          retrievalLine.textContent = event.message || "Procesando consulta";
+        } else if (event.type === "meta") {
           currentMeta = event;
           updateMeta(event);
           if (event.mode === "context") {
@@ -874,7 +951,7 @@ async function ask(question) {
           answer += event.token;
           clearThinking(assistantBody);
           if (typeof marked !== "undefined") {
-            assistantBody.innerHTML = marked.parse(answer);
+            renderMarkdown(assistantBody, answer);
           } else {
             assistantBody.textContent = answer;
           }
@@ -882,8 +959,8 @@ async function ask(question) {
         } else if (event.type === "error") {
           requestFailed = true;
           clearThinking(assistantBody);
-          assistantBody.parentElement.classList.add("error");
-          assistantBody.textContent = event.message;
+          assistantBody.messageArticle?.classList.add("error");
+          assistantBody.textContent = friendlyError(event.message);
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
@@ -892,6 +969,7 @@ async function ask(question) {
           );
         } else if (event.type === "done") {
           clearThinking(assistantBody);
+          renderAnswerActions(assistantBody, answer);
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
@@ -910,14 +988,24 @@ async function ask(question) {
     }
   } catch (error) {
     clearThinking(assistantBody);
-    assistantBody.parentElement.classList.add("error");
-    assistantBody.textContent = error.message;
+    if (error.name === "AbortError") {
+      assistantBody.textContent = "He detenido la consulta.";
+      retrievalLine.textContent = "Consulta detenida";
+    } else {
+      assistantBody.messageArticle?.classList.add("error");
+      assistantBody.textContent = friendlyError(error.message);
+    }
   } finally {
     isStreaming = false;
+    activeRequestController = null;
     updateFloatingLayout();
     setBusy(false);
     questionInput.focus();
   }
+}
+
+if (stopButton) {
+  stopButton.addEventListener("click", () => activeRequestController?.abort());
 }
 
 /* ── Events Handlers ────────────────────────────────────── */
@@ -950,7 +1038,7 @@ clearButton.addEventListener("click", () => {
   const waterCounterValue = document.getElementById("waterCounterValue");
   if (waterCounterValue) waterCounterValue.textContent = "0 ml";
   totalWaterSavedMl = 0;
-  retrievalLine.textContent = "Sesión local";
+  retrievalLine.textContent = "Listo para consultar";
   updateFloatingLayout();
   checkChatState();
 });
