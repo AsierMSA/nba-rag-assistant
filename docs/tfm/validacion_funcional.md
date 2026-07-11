@@ -62,7 +62,7 @@ repetirse en el entorno desplegado con sus servicios activos.
 | Documentos genericos | No aplica sinonimos ni prompt NBA | Tests de query y prompt de usuario | OK |
 | Citas | Valida rango y anade respaldo valido | Tests de generacion/correccion | OK |
 | Planner NBA | Resuelve intent, entidad, fecha, temporada, conferencia, division y ranking | Benchmark offline 22/22 | OK |
-| API | Expone cinco rutas documentadas en OpenAPI | Generacion de esquema | OK |
+| API | Expone las rutas documentadas en OpenAPI y una sonda de vida independiente | Generacion de esquema; `/api/health` pendiente de ejecucion final | Implementado |
 | UI | Carga, refleja estado, cambia controles y tema | Navegador local | OK |
 | Errores UI | Recupera el formulario y muestra estado final coherente | Prueba sin Ollama/indice | OK tras correccion |
 
@@ -125,7 +125,8 @@ Resultado observado:
 
 - `compileall` de `src`, `scripts` y `tests`: OK;
 - sintaxis JavaScript con `node --check`: OK;
-- OpenAPI generado: 5 rutas;
+- OpenAPI generado en la validacion historica: 5 rutas; la version de entrega
+  incorpora ademas `GET /api/health`, pendiente de regenerar la evidencia final;
 - `git diff --check`: sin errores de whitespace.
 
 ## Prueba de interfaz

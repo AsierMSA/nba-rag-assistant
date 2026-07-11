@@ -894,6 +894,12 @@ async def api_status() -> dict:
     return runtime_status()
 
 
+@app.get("/api/health", tags=["runtime"], summary="Comprobar que la API esta activa")
+async def api_health() -> dict[str, str]:
+    """Liveness probe deliberadamente independiente de Qdrant y Ollama."""
+    return {"status": "ok"}
+
+
 @app.get("/api/models", tags=["runtime"])
 async def api_models() -> dict:
     return model_catalog()

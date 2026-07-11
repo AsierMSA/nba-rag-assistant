@@ -70,6 +70,7 @@ Respuesta con fuentes, datos actuales e impacto estimado
 ```text
 nba-rag-assistant/
 ├── README.md
+├── ENTREGA.md
 ├── requirements.txt
 ├── docker-compose.yml
 ├── Dockerfile.api
@@ -92,9 +93,11 @@ nba-rag-assistant/
 │   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
 │   └── tfm/
 │       ├── EXPLICACION_TFM.md
+│       ├── README.md
 │       ├── evaluacion_rag.md
 │       ├── guia_presentacion_tfm.md
 │       ├── mejoras_futuras.md
+│       ├── plantilla_memoria.md
 │       └── speech.txt
 ├── scripts/
 │   ├── ask_docs.py
@@ -505,6 +508,8 @@ Endpoints:
 
 - `GET /`: UI web.
 - `GET /index.html`: UI web.
+- `GET /api/health`: comprobación ligera de vida para Docker y monitorización;
+  no depende de Qdrant ni de Ollama.
 - `GET /api/status`: estado del índice, backend vectorial, Qdrant, runtime
   Ollama, aceleración e impacto.
 - `GET /api/models`: modelos detectados, sugeridos y perfiles.
@@ -812,6 +817,10 @@ python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 ```
 
 ## Notas para el TFM
+
+El punto de entrada es `docs/tfm/README.md` y el borrador estructural de la
+memoria está en `docs/tfm/plantilla_memoria.md`. La lista de comprobaciones antes
+de empaquetar o defender el proyecto está en `ENTREGA.md`.
 
 La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
 de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura

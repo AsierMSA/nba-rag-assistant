@@ -18,6 +18,7 @@ class ApiModuleTests(unittest.TestCase):
         paths = {route.path for route in app.routes}
 
         self.assertIn("/", paths)
+        self.assertIn("/api/health", paths)
         self.assertIn("/api/status", paths)
         self.assertIn("/api/models", paths)
         self.assertIn("/api/ask-stream", paths)
