@@ -34,9 +34,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
-      - ./docs:/app/docs:ro
-      - ./.env:/app/.env:ro
+      # Z permite los bind mounts con SELinux enforcing (Fedora/RHEL).
+      - ./data:/app/data:Z
+      - ./docs:/app/docs:ro,Z
+      - ./.env:/app/.env:ro,Z
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/api/health"]
       interval: 10s

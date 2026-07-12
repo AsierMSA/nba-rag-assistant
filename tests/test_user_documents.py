@@ -20,7 +20,9 @@ import rag_core  # noqa: E402
 from ragcore import api, qdrant_store  # noqa: E402
 from ragcore.document_processing import document_to_pages  # noqa: E402
 from ragcore.models import ChunkRecord  # noqa: E402
-def test_path(suffix: str) -> Path:
+
+
+def temporary_test_path(suffix: str) -> Path:
     directory = PROJECT_ROOT / "data" / ".test-files"
     directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{uuid.uuid4().hex}{suffix}"
@@ -42,7 +44,7 @@ class UserDocumentTests(unittest.TestCase):
         self.assertNotIn("Eres un experto en reglas NBA", prompt)
 
     def test_docx_extraction_works_without_word_dependency(self) -> None:
-        path = test_path(".docx")
+        path = temporary_test_path(".docx")
         try:
             xml = (
                 '<?xml version="1.0" encoding="UTF-8"?>'
@@ -65,7 +67,7 @@ class UserDocumentTests(unittest.TestCase):
 
     def test_index_replaces_old_version_only_after_new_upsert(self) -> None:
         events: list[str] = []
-        path = test_path(".md")
+        path = temporary_test_path(".md")
         try:
             path.write_text("# Topic\nUseful content", encoding="utf-8")
             with (
@@ -104,7 +106,7 @@ class UserDocumentTests(unittest.TestCase):
         self.assertEqual(result["source_file"], "user/topic.md")
 
     def test_unchanged_upload_validates_chunk_count_and_skips_embeddings(self) -> None:
-        path = test_path(".txt")
+        path = temporary_test_path(".txt")
         try:
             path.write_text("same", encoding="utf-8")
             with (

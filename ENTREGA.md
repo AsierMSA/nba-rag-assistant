@@ -35,6 +35,15 @@ curl --fail http://localhost:8000/api/health
 curl --fail http://localhost:8000/api/status
 ```
 
+En Fedora con Podman y SELinux enforcing:
+
+```bash
+sudo dnf install podman podman-compose git
+chmod +x scripts/fedora_up.sh
+./scripts/fedora_up.sh
+curl --fail http://localhost:8000/api/health
+```
+
 Después se indexa el corpus y se ejecutan los benchmarks siguiendo `docs/tfm/validacion_funcional.md`. Los resultados nuevos deben guardarse con fecha, commit, modelos y parámetros; no se deben presentar resultados históricos como si pertenecieran a otra ejecución.
 
 ## Revisión funcional manual

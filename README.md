@@ -209,10 +209,10 @@ Configura variables:
 cp config/env.example .env
 ```
 
-Edita `.env` al menos con:
+Edita `.env` al menos con (la clave puede quedar vacia para usar Ollama):
 
 ```env
-GEMINI_API_KEY=tu_api_key_de_gemini
+GEMINI_API_KEY=
 RAG_VECTOR_BACKEND=qdrant
 QDRANT_URL=http://127.0.0.1:6333
 QDRANT_COLLECTION=nba_chunks
@@ -267,6 +267,26 @@ docker compose run --rm api python scripts/ingest_docs.py --vector-backend qdran
 Compose monta `./data`, `./docs` y `./.env`. Dentro de Docker, evita usar
 `OLLAMA_HOST=http://127.0.0.1:11434` porque apuntaría al propio contenedor.
 Usa `DOCKER_OLLAMA_HOST` para sobrescribir el host de Ollama.
+
+### Fedora (Podman + SELinux)
+
+En Fedora puedes levantar el stack completo, incluido Ollama, con el script de
+arranque preparado para Podman:
+
+```bash
+sudo dnf install podman podman-compose git
+chmod +x scripts/fedora_up.sh
+./scripts/fedora_up.sh
+```
+
+El script crea `.env` si falta, construye los contenedores, descarga
+`nomic-embed-text` y `gemma3:4b`, indexa los PDF y deja la interfaz en
+`http://localhost:8080`. Los bind mounts usan la etiqueta `Z`, necesaria con
+SELinux en modo enforcing. Para parar el stack:
+
+```bash
+podman compose --profile ollama down
+```
 
 ## Arranque local sin Docker
 
