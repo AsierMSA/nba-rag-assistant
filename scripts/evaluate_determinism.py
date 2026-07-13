@@ -70,6 +70,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-chunk-chars", type=int, default=700)
     parser.add_argument("--profile", default="precise")
     parser.add_argument("--temperature", type=float, default=None)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Semilla fija enviada a Ollama. Por defecto: 42.",
+    )
     parser.add_argument("--no-qdrant-autostart", action="store_true")
     parser.add_argument("--request-delay", type=float, default=0.5)
     parser.add_argument(
@@ -118,6 +124,7 @@ def profile_generation_overrides(args: argparse.Namespace) -> dict:
     }
     if args.temperature is not None:
         overrides["temperature"] = args.temperature
+    overrides["seed"] = args.seed
     return overrides
 
 
@@ -202,7 +209,7 @@ def main() -> int:
     print(
         "Evaluacion de determinismo observado "
         f"({args.runs} ejecuciones por pregunta, modelo={args.model}, "
-        f"perfil={args.profile}, temperature={effective_temperature})"
+        f"perfil={args.profile}, temperature={effective_temperature}, seed={args.seed})"
     )
 
     try:
@@ -225,6 +232,9 @@ def main() -> int:
                 )
                 if result.failures:
                     print("      " + "; ".join(result.failures))
+                    if result.answer:
+                        preview = re.sub(r"\s+", " ", result.answer).strip()[:320]
+                        print(f"      respuesta: {preview}")
                 if args.request_delay > 0 and run_index < args.runs:
                     time.sleep(args.request_delay)
 

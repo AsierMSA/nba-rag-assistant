@@ -1,0 +1,32 @@
+Evaluacion de determinismo observado (3 ejecuciones por pregunta, modelo=qwen2.5:3b-instruct, perfil=precise, temperature=0.0, seed=42)
+
+Caso salary_cap_definition: Que dice el CBA sobre el salary cap?
+  01. OK context=b8bc237b92 answer=c6ff5ad818 (41.42s)
+  02. OK context=b8bc237b92 answer=6f4f54e7e6 (31.51s)
+  03. OK context=b8bc237b92 answer=6f4f54e7e6 (31.07s)
+  Resumen: contextos distintos=1, respuestas distintas=2, similitud minima=0.121, OK=3/3
+
+Caso luxury_tax_vs_salary_cap: Compara luxury tax y salary cap en el CBA
+  01. OK context=02b5a540b1 answer=8eee9cb929 (22.52s)
+  02. OK context=02b5a540b1 answer=68ee3646b5 (46.35s)
+  03. OK context=02b5a540b1 answer=8eee9cb929 (21.48s)
+  Resumen: contextos distintos=1, respuestas distintas=2, similitud minima=0.045, OK=3/3
+
+Caso traveling_rule: Que es una violacion de pasos segun las reglas NBA?
+  01. OK context=c130a2ac68 answer=198bbc87c1 (36.89s)
+  02. OK context=c130a2ac68 answer=9f6b9f7a40 (20.65s)
+  03. OK context=c130a2ac68 answer=9f6b9f7a40 (20.12s)
+  Resumen: contextos distintos=1, respuestas distintas=2, similitud minima=0.124, OK=3/3
+
+Caso current_cba: El CBA que tengo esta vigente?
+  01. OK context=3f67fefdff answer=05bfdf5907 (24.01s)
+  02. OK context=3f67fefdff answer=dada5980aa (11.37s)
+  03. OK context=3f67fefdff answer=dada5980aa (11.71s)
+  Resumen: contextos distintos=1, respuestas distintas=2, similitud minima=0.528, OK=3/3
+
+Resultado global:
+- Ejecuciones OK: 12/12
+- Preguntas con mismo contexto recuperado: 4/4
+- Preguntas con respuesta textual identica: 0/4
+- Similitud textual minima media: 0.204
+- Latencia media por ejecucion: 26.59s

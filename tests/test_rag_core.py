@@ -159,10 +159,13 @@ class RagCoreTests(unittest.TestCase):
             self.assertEqual(calls["count"], 1)
 
     def test_generation_options_accept_per_request_overrides(self) -> None:
-        options = rag_core.generation_options({"num_ctx": 1536, "num_predict": 220})
+        options = rag_core.generation_options(
+            {"num_ctx": 1536, "num_predict": 220, "seed": 42}
+        )
 
         self.assertEqual(options["num_ctx"], 1536)
         self.assertEqual(options["num_predict"], 220)
+        self.assertEqual(options["seed"], 42)
         self.assertEqual(options["num_thread"], rag_core.DEFAULT_NUM_THREADS)
 
     def test_answer_validator_rejects_missing_and_out_of_range_citations(self) -> None:

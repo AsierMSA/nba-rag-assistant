@@ -393,10 +393,19 @@ async def stage_upload(file: UploadFile) -> tuple[str, Path, int, str]:
     staged = staging_dir / f"{uuid.uuid4().hex}{suffix}"
     digest = hashlib.sha256()
     size = 0
+    # Starlette assumes file-like objects without ``_rolled`` are disk files and
+    # delegates their I/O to a worker thread.  Plain in-memory objects (for
+    # example BytesIO in API clients and tests) are safe to read synchronously;
+    # doing so also avoids a Python 3.14/AnyIO worker shutdown hang.
+    direct_io = not hasattr(file.file, "_rolled")
     try:
         with staged.open("wb") as stream:
             while True:
-                block = await file.read(UPLOAD_READ_BYTES)
+                block = (
+                    file.file.read(UPLOAD_READ_BYTES)
+                    if direct_io
+                    else await file.read(UPLOAD_READ_BYTES)
+                )
                 if not block:
                     break
                 size += len(block)
@@ -408,7 +417,10 @@ async def stage_upload(file: UploadFile) -> tuple[str, Path, int, str]:
         staged.unlink(missing_ok=True)
         raise
     finally:
-        await file.close()
+        if direct_io:
+            file.file.close()
+        else:
+            await file.close()
 
     if size == 0:
         staged.unlink(missing_ok=True)

@@ -45,6 +45,25 @@ Estas limitaciones no se ocultan: impiden afirmar en esta ejecucion que el
 retrieval del corpus real mantiene sus metricas historicas. Esa medicion debe
 repetirse en el entorno desplegado con sus servicios activos.
 
+### Ejecucion complementaria Fedora — 13 de julio de 2026
+
+La limitacion anterior queda resuelta por una ejecucion posterior sobre Fedora
+44 con Qdrant, Gemini y Ollama activos. Los artefactos completos se guardaron en
+`data/benchmarks/2026-07-13/`. Resultados principales:
+
+- suite automatizada: 103/103;
+- planner NBA: 22/22 y cobertura 14/14 intents;
+- retrieval: 14/14, Hit@k 1.000, Context Recall 1.000, MRR 0.964 y nDCG 0.949;
+- QA retrieval-only: 4/4;
+- QA generativo con `qwen2.5:3b-instruct`: 4/4;
+- estabilidad de retrieval: 4/4 preguntas con la misma firma en tres runs;
+- generacion con temperatura 0 y seed 42: 12/12 respuestas funcionalmente
+  validas, pero 0/4 preguntas con texto literalmente identico en los tres runs.
+
+La conclusion rigurosa es que la evidencia recuperada es determinista en la
+muestra, mientras la redaccion de Ollama sobre CPU conserva variabilidad aun con
+semilla fija. No debe describirse como determinismo textual completo.
+
 ## Matriz de trazabilidad funcional
 
 | Funcionalidad | Criterio de aceptacion | Evidencia | Estado |

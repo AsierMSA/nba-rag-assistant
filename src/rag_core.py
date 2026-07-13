@@ -291,7 +291,7 @@ def generation_options(overrides: dict | None = None) -> dict:
     options = dict(FAST_GENERATION_OPTIONS)
     if not overrides:
         return options
-    for key in ("num_ctx", "num_predict", "temperature", "num_thread", "num_gpu"):
+    for key in ("num_ctx", "num_predict", "temperature", "num_thread", "num_gpu", "seed"):
         value = overrides.get(key)
         if value is not None:
             options[key] = value

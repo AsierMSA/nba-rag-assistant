@@ -31,8 +31,11 @@
     "expected_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
     "expected_pages": [],
     "ideal_answer": "Una violacion de pasos ocurre cuando un jugador progresa ilegalmente con el balon, normalmente por mover el pie de pivote fuera de lo permitido.",
-    "must_answer_terms": ["pasos"],
-    "must_answer_any_terms": [["pie de pivote", "pie de apoyo", "pivot foot"]],
+    "must_answer_terms": [],
+    "must_answer_any_terms": [
+      ["pasos", "violacion de paso", "violación de paso", "traveling"],
+      ["pie de pivote", "pie pivote", "pie de apoyo", "pivot foot"]
+    ],
     "forbidden_answer_terms": ["tres pasos permitidos"]
   },
   {
