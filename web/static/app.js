@@ -22,6 +22,8 @@ const uploadStatus = document.querySelector("#uploadStatus");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
 const stopButton = document.querySelector("#stopButton");
+const newChatButton = document.querySelector("#newChatButton");
+const chatHistoryList = document.querySelector("#chatHistoryList");
 
 // New layout selectors
 const sidebarToggle = document.querySelector("#sidebarToggle");
@@ -35,6 +37,14 @@ let totalWaterSavedMl = 0;
 let isStreaming = false;
 let conversationHistory = [];
 let activeRequestController = null;
+let chatSessions = [];
+let activeChatId = null;
+
+const CHAT_HISTORY_STORAGE_KEY = "nba-rag-chat-history-v1";
+const ACTIVE_CHAT_STORAGE_KEY = "nba-rag-active-chat-v1";
+const MAX_STORED_CHATS = 20;
+const MAX_STORED_MESSAGES = 24;
+const MAX_STORED_MESSAGE_CHARS = 6000;
 
 let PROFILE_PRESETS = {
   fast: {
@@ -144,6 +154,8 @@ function applyTheme(theme) {
     "aria-label",
     isDark ? "Activar modo claro" : "Activar modo noche",
   );
+  const label = themeToggle.querySelector(".theme-toggle-label");
+  if (label) label.textContent = isDark ? "Día" : "Noche";
 }
 
 function initialTheme() {
@@ -177,6 +189,210 @@ function initialSidebarState() {
   if (window.innerWidth <= 768) return true; // always collapsed initially on mobile
   const saved = localStorage.getItem("rag-sidebar-collapsed");
   return saved === "true";
+}
+
+/* ── Persistent Chat History ───────────────────────────── */
+function newChatId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `chat-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function cleanStoredMessage(message) {
+  const role = message?.role === "assistant" ? "assistant" : "user";
+  const content = String(message?.content || "").slice(0, MAX_STORED_MESSAGE_CHARS);
+  if (!content.trim()) return null;
+  return {
+    role,
+    content,
+    contextual: message?.contextual === true,
+  };
+}
+
+function loadChatSessions() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CHAT_HISTORY_STORAGE_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, MAX_STORED_CHATS).map((session) => ({
+      id: String(session?.id || newChatId()),
+      title: String(session?.title || "Nueva conversación").slice(0, 72),
+      createdAt: Number(session?.createdAt) || Date.now(),
+      updatedAt: Number(session?.updatedAt) || Date.now(),
+      messages: Array.isArray(session?.messages)
+        ? session.messages.map(cleanStoredMessage).filter(Boolean).slice(-MAX_STORED_MESSAGES)
+        : [],
+    })).filter((session) => session.messages.length);
+  } catch (_) {
+    return [];
+  }
+}
+
+function persistChatSessions() {
+  chatSessions.sort((first, second) => second.updatedAt - first.updatedAt);
+  chatSessions = chatSessions.slice(0, MAX_STORED_CHATS);
+  try {
+    localStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(chatSessions));
+    if (activeChatId) {
+      localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, activeChatId);
+    } else {
+      localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
+    }
+  } catch (_) {
+    // The chat remains usable even when private mode or a full quota blocks storage.
+  }
+}
+
+function chatTitle(question) {
+  const clean = String(question || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= 46) return clean || "Nueva conversación";
+  return `${clean.slice(0, 45).trimEnd()}…`;
+}
+
+function historyDate(timestamp) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+}
+
+function renderChatHistory() {
+  if (!chatHistoryList) return;
+  chatHistoryList.replaceChildren();
+  if (!chatSessions.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = "Tus conversaciones aparecerán aquí y seguirán disponibles al volver.";
+    chatHistoryList.appendChild(empty);
+    return;
+  }
+
+  for (const session of chatSessions) {
+    const item = document.createElement("div");
+    item.className = `history-item${session.id === activeChatId ? " active" : ""}`;
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "history-open";
+    open.title = session.title;
+    open.addEventListener("click", () => openChatSession(session.id));
+
+    const title = document.createElement("span");
+    title.className = "history-title";
+    title.textContent = session.title;
+    const date = document.createElement("span");
+    date.className = "history-date";
+    date.textContent = historyDate(session.updatedAt);
+    open.append(title, date);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "history-delete";
+    remove.title = "Eliminar conversación";
+    remove.setAttribute("aria-label", `Eliminar ${session.title}`);
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10l-.7 14H7.7L7 6Zm2.3 2 .45 10h4.5l.45-10H9.3ZM9 3h6l1 1h4v2H4V4h4l1-1Z"/></svg>';
+    remove.addEventListener("click", () => deleteChatSession(session.id));
+
+    item.append(open, remove);
+    chatHistoryList.appendChild(item);
+  }
+}
+
+function resetChatSurface() {
+  chatLog.replaceChildren();
+  conversationHistory = [];
+  sourceRail.replaceChildren();
+  if (sourceContainer) sourceContainer.style.display = "none";
+  const waterCounter = document.getElementById("waterCounter");
+  if (waterCounter) waterCounter.style.display = "none";
+  const waterCounterValue = document.getElementById("waterCounterValue");
+  if (waterCounterValue) waterCounterValue.textContent = "0 ml";
+  totalWaterSavedMl = 0;
+  retrievalLine.textContent = "Listo para consultar";
+  updateFloatingLayout();
+  checkChatState();
+}
+
+function contextualMessagesFor(session) {
+  const messages = session.messages
+    .filter((message) => message.contextual)
+    .map((message) => ({ role: message.role, content: message.content }));
+  while (messages.length && messages.at(-1).role !== "assistant") messages.pop();
+  return messages.slice(-12);
+}
+
+function openChatSession(sessionId) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  activeChatId = session.id;
+  resetChatSurface();
+  for (const message of session.messages) {
+    addMessage(message.role, message.content);
+  }
+  conversationHistory = contextualMessagesFor(session);
+  renderChatHistory();
+  persistChatSessions();
+  checkChatState();
+  scrollChatToBottom({ force: true });
+}
+
+function startNewChat() {
+  activeRequestController?.abort();
+  activeChatId = null;
+  resetChatSurface();
+  renderChatHistory();
+  persistChatSessions();
+  questionInput.focus();
+}
+
+function deleteChatSession(sessionId) {
+  chatSessions = chatSessions.filter((session) => session.id !== sessionId);
+  if (activeChatId === sessionId) {
+    activeChatId = null;
+    resetChatSurface();
+  }
+  renderChatHistory();
+  persistChatSessions();
+}
+
+function ensureChatSession(question) {
+  let session = chatSessions.find((item) => item.id === activeChatId);
+  if (!session) {
+    const now = Date.now();
+    session = {
+      id: newChatId(),
+      title: chatTitle(question),
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    chatSessions.unshift(session);
+    activeChatId = session.id;
+  }
+  return session;
+}
+
+function appendChatMessage(sessionId, role, content, { contextual = false } = {}) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  const clean = cleanStoredMessage({ role, content, contextual });
+  if (!session || !clean) return;
+  session.messages.push(clean);
+  session.messages = session.messages.slice(-MAX_STORED_MESSAGES);
+  session.updatedAt = Date.now();
+  persistChatSessions();
+  renderChatHistory();
+}
+
+function completeChatTurn(sessionId, answer, { contextual = true } = {}) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  const pendingUser = [...session.messages].reverse().find(
+    (message) => message.role === "user" && !message.contextual,
+  );
+  if (pendingUser && contextual) pendingUser.contextual = true;
+  appendChatMessage(sessionId, "assistant", answer, { contextual });
 }
 
 /* ── Welcome Screen State ───────────────────────────────── */
@@ -921,6 +1137,9 @@ async function uploadDocument() {
 
 async function ask(question) {
   isStreaming = true;
+  const requestSession = ensureChatSession(question);
+  const requestChatId = requestSession.id;
+  appendChatMessage(requestChatId, "user", question);
   addMessage("user", question);
   const assistantBody = addMessage("assistant", "");
   setThinking(assistantBody);
@@ -929,6 +1148,7 @@ async function ask(question) {
   updateFloatingLayout();
   setBusy(true);
   activeRequestController = new AbortController();
+  let responseStored = false;
 
   try {
     const response = await fetch("/api/ask-stream", {
@@ -983,6 +1203,8 @@ async function ask(question) {
           retrievalLine.textContent = "Consulta no completada";
           assistantBody.messageArticle?.classList.add("error");
           assistantBody.textContent = friendlyError(event.message);
+          completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+          responseStored = true;
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
@@ -998,7 +1220,13 @@ async function ask(question) {
             event,
             currentMeta.api_results ?? [],
           );
-          if (!requestFailed && event.generation_seconds !== 0 && modeSelect.value !== "context") {
+          const canUseAsContext = !requestFailed && event.generation_seconds !== 0 && modeSelect.value !== "context";
+          if (!responseStored) {
+            const storedAnswer = answer.trim() || assistantBody.textContent.trim() || "Sin respuesta.";
+            completeChatTurn(requestChatId, storedAnswer, { contextual: canUseAsContext });
+            responseStored = true;
+          }
+          if (canUseAsContext && activeChatId === requestChatId) {
             rememberConversation(question, answer);
           }
         }
@@ -1007,6 +1235,10 @@ async function ask(question) {
 
     if (!assistantBody.textContent.trim()) {
       assistantBody.textContent = "Sin respuesta.";
+    }
+    if (!responseStored) {
+      completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+      responseStored = true;
     }
   } catch (error) {
     clearThinking(assistantBody);
@@ -1017,6 +1249,10 @@ async function ask(question) {
       assistantBody.messageArticle?.classList.add("error");
       assistantBody.textContent = friendlyError(error.message);
       retrievalLine.textContent = "Consulta no completada";
+    }
+    if (!responseStored) {
+      completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+      responseStored = true;
     }
   } finally {
     isStreaming = false;
@@ -1052,19 +1288,16 @@ questionInput.addEventListener("input", () => {
 });
 
 clearButton.addEventListener("click", () => {
-  chatLog.replaceChildren();
-  conversationHistory = [];
-  sourceRail.replaceChildren();
-  if (sourceContainer) sourceContainer.style.display = "none";
-  const waterCounter = document.getElementById("waterCounter");
-  if (waterCounter) waterCounter.style.display = "none";
-  const waterCounterValue = document.getElementById("waterCounterValue");
-  if (waterCounterValue) waterCounterValue.textContent = "0 ml";
-  totalWaterSavedMl = 0;
-  retrievalLine.textContent = "Listo para consultar";
-  updateFloatingLayout();
-  checkChatState();
+  if (activeChatId) {
+    deleteChatSession(activeChatId);
+  } else {
+    resetChatSurface();
+  }
 });
+
+if (newChatButton) {
+  newChatButton.addEventListener("click", startNewChat);
+}
 
 profileSelect.addEventListener("change", () => {
   applyProfile();
@@ -1152,9 +1385,18 @@ if (sourceContainer && "ResizeObserver" in window) {
 }
 
 /* ── Initializations ────────────────────────────────────── */
+chatSessions = loadChatSessions();
 applyTheme(initialTheme());
 applySidebarState(initialSidebarState());
-checkChatState();
+const storedActiveChatId = localStorage.getItem(ACTIVE_CHAT_STORAGE_KEY);
+const initialChat = chatSessions.find((session) => session.id === storedActiveChatId)
+  || chatSessions[0];
+if (initialChat) {
+  openChatSession(initialChat.id);
+} else {
+  renderChatHistory();
+  checkChatState();
+}
 applyProfile();
 loadStatus();
 loadModels();

@@ -467,11 +467,18 @@ La UI está en `web/` y habla con `/api/ask-stream`. Permite:
 - control de `top-k` y tamaño de contexto;
 - activación de rerank LLM;
 - perfiles de respuesta;
+- historial persistente de hasta 20 conversaciones, con reapertura y borrado;
 - streaming de tokens;
 - panel de fuentes recuperadas;
 - estado de índice y Qdrant;
 - diagnóstico de aceleración local;
 - contador de impacto ambiental estimado.
+
+El historial se guarda exclusivamente en `localStorage` del navegador. Cada
+conversacion conserva hasta 24 mensajes y se restaura al volver a abrir la UI;
+no se envia a un servidor adicional ni se mezcla con el indice documental. Los
+turnos fallidos se muestran en el historial, pero no se reutilizan como contexto
+para preguntas posteriores.
 
 ### Documentos propios y escalabilidad
 
