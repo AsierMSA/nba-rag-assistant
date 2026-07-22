@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -15,6 +16,14 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 import rag_core  # noqa: E402
+from ragcore.api import (  # noqa: E402
+    ConversationMessage,
+    contextualize_question,
+    has_usable_api_results,
+    sanitized_conversation_history,
+    should_retrieve_documents,
+)
+from ragcore.nba_models import NbaApiResult  # noqa: E402
 from rag_core import (  # noqa: E402
     DEFAULT_CHUNK_OVERLAP,
     DEFAULT_CHUNK_SIZE,
@@ -44,6 +53,15 @@ from rag_core import (  # noqa: E402
 
 
 class RagCoreTests(unittest.TestCase):
+    def test_nba_api_failure_keeps_document_fallback_enabled(self) -> None:
+        failed = [NbaApiResult(kind="error", title="NBA API", summary="fallo", rows=[], fields=[], error="timeout")]
+        empty_but_valid = [NbaApiResult(kind="schedule", title="Calendario", summary="sin partidos", rows=[], fields=[])]
+        self.assertFalse(has_usable_api_results(failed))
+        self.assertTrue(has_usable_api_results(empty_but_valid))
+        self.assertTrue(should_retrieve_documents("resultado actual", "answer", False))
+        self.assertFalse(should_retrieve_documents("resultado actual", "answer", True))
+        self.assertTrue(should_retrieve_documents("resultado actual y explica la historia", "answer", True))
+
     def test_vector_backend_auto_defaults_to_sqlite_without_env(self) -> None:
         # En los tests normalmente no se exporta QDRANT_URL.
         self.assertIn(resolve_vector_backend("auto"), {"sqlite", "qdrant"})
@@ -57,6 +75,24 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertEqual(generated["keep_alive"], rag_core.OLLAMA_KEEP_ALIVE)
         self.assertNotIn("keep_alive", tags)
+
+    def test_ollama_payload_disables_thinking_for_gemma4_generate(self) -> None:
+        generated = rag_core.prepare_ollama_payload(
+            "/api/generate",
+            {"model": "gemma4:e2b", "prompt": "hola"},
+        )
+        explicit = rag_core.prepare_ollama_payload(
+            "/api/generate",
+            {"model": "gemma4:e2b", "prompt": "hola", "think": True},
+        )
+        embedded = rag_core.prepare_ollama_payload(
+            "/api/embed",
+            {"model": "gemma4:e2b", "input": "hola"},
+        )
+
+        self.assertIs(generated["think"], False)
+        self.assertIs(explicit["think"], True)
+        self.assertNotIn("think", embedded)
 
     def test_ollama_runtime_config_exposes_safe_defaults(self) -> None:
         config = rag_core.ollama_runtime_config()
@@ -123,11 +159,81 @@ class RagCoreTests(unittest.TestCase):
             self.assertEqual(calls["count"], 1)
 
     def test_generation_options_accept_per_request_overrides(self) -> None:
-        options = rag_core.generation_options({"num_ctx": 1536, "num_predict": 220})
+        options = rag_core.generation_options(
+            {"num_ctx": 1536, "num_predict": 220, "seed": 42}
+        )
 
         self.assertEqual(options["num_ctx"], 1536)
         self.assertEqual(options["num_predict"], 220)
+        self.assertEqual(options["seed"], 42)
         self.assertEqual(options["num_thread"], rag_core.DEFAULT_NUM_THREADS)
+
+    def test_answer_validator_rejects_missing_and_out_of_range_citations(self) -> None:
+        missing = rag_core.validate_generated_answer(
+            "El limite salarial depende del convenio.",
+            source_count=2,
+        )
+        invalid = rag_core.validate_generated_answer(
+            "El limite salarial depende del convenio. [Fuente 3]",
+            source_count=2,
+        )
+
+        self.assertTrue(any("Falta" in error for error in missing))
+        self.assertTrue(any("fuera de rango" in error for error in invalid))
+        self.assertEqual(
+            rag_core.validate_generated_answer(
+                "El limite salarial depende del convenio. [Fuente 2]",
+                source_count=2,
+            ),
+            [],
+        )
+
+    def test_answer_validator_rejects_numbers_absent_from_evidence(self) -> None:
+        errors = rag_core.validate_generated_answer(
+            "El umbral es 190 millones. [Fuente 1]",
+            source_count=1,
+            evidence_text="El umbral oficial es 180 millones.",
+        )
+
+        self.assertTrue(any("190" in error for error in errors))
+
+    def test_generate_validated_answer_retries_with_correction_prompt(self) -> None:
+        old_request = rag_core.ollama_request
+        prompts = []
+
+        def fake_request(path: str, payload: dict) -> dict:
+            prompts.append(payload["prompt"])
+            if len(prompts) == 1:
+                return {"response": "Respuesta sin cita."}
+            return {"response": "Respuesta corregida. [Fuente 1]"}
+
+        rag_core.ollama_request = fake_request
+        try:
+            answer = rag_core.generate_validated_answer(
+                "Prompt base",
+                model="test",
+                generation_overrides={"temperature": 0.0},
+                source_count=1,
+                attempts=1,
+            )
+        finally:
+            rag_core.ollama_request = old_request
+
+        self.assertEqual(answer, "Respuesta corregida. [Fuente 1]")
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("no paso la validacion", prompts[1])
+
+    def test_finalize_answer_citations_removes_impossible_references(self) -> None:
+        answer = rag_core.finalize_answer_citations(
+            "Regla aplicable. [Fuente 9] [NBA API 4]",
+            source_count=2,
+            api_source_count=1,
+        )
+
+        self.assertNotIn("Fuente 9", answer)
+        self.assertNotIn("NBA API 4", answer)
+        self.assertIn("[Fuente 1]", answer)
+        self.assertIn("[NBA API 1]", answer)
 
     def test_source_kind_for_file(self) -> None:
         self.assertEqual(source_kind_for_file("CBA_removed.pdf"), "cba")
@@ -371,7 +477,7 @@ class RagCoreTests(unittest.TestCase):
     def test_fetch_document_states_handles_legacy_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = Path(tmp_dir) / "legacy.db"
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn, conn:
                 conn.execute(
                     """
                     CREATE TABLE documents (
@@ -685,6 +791,10 @@ class RagCoreTests(unittest.TestCase):
 
         self.assertIn("bge-m3", catalog["embedding_models"])
         self.assertNotIn("bge-m3", catalog["chat_models"])
+        self.assertIn("gemma3:1b", catalog["chat_models"])
+        self.assertEqual(catalog["response_profiles"]["fast"]["model"], "gemma3:1b")
+        self.assertIn("gemma4:e2b", catalog["chat_models"])
+        self.assertEqual(catalog["response_profiles"]["gemma4"]["model"], "gemma4:e2b")
         self.assertEqual(catalog["active_embedding_model"], "bge-m3")
 
     def test_retrieve_context_returns_ranked_context_without_ollama(self) -> None:
@@ -1016,6 +1126,7 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("masa salarial", prompt)
         self.assertIn("concepto preguntado", prompt)
         self.assertIn("no confundas acuerdos historicos", prompt)
+        self.assertIn("conducta concreta", prompt)
 
     def test_answer_prompt_expert_profile_adds_technical_constraints(self) -> None:
         prompt = build_answer_prompt(
@@ -1027,6 +1138,32 @@ class RagCoreTests(unittest.TestCase):
         self.assertIn("Perfil Tecnica", prompt)
         self.assertIn("cap hold", prompt)
         self.assertIn("Article/Section", prompt)
+
+    def test_answer_prompt_includes_conversation_as_reference_context_only(self) -> None:
+        prompt = build_answer_prompt(
+            "Pero cual es?",
+            ["[Fuente 1] Conducta grave"],
+            conversation_context="Usuario: Que conducta es la mas grave?\nAsistente: La Seccion 12(a).",
+        )
+
+        self.assertIn("Conversacion reciente de esta sesion", prompt)
+        self.assertIn("solo para entender referencias breves", prompt)
+        self.assertIn("No la trates como fuente", prompt)
+
+    def test_contextualize_question_uses_history_only_for_followups(self) -> None:
+        history = sanitized_conversation_history(
+            [
+                ConversationMessage(role="user", content="Que conducta es la mas grave en el campo?"),
+                ConversationMessage(role="assistant", content="La conducta de la Seccion 12(a)."),
+            ]
+        )
+
+        followup = contextualize_question("Pero cual es?", history)
+        standalone = contextualize_question("Que es el CBA?", history)
+
+        self.assertIn("pregunta previa", followup)
+        self.assertIn("Que conducta es la mas grave", followup)
+        self.assertEqual(standalone, "Que es el CBA?")
 
     def test_retrieve_context_uses_glossary_without_embedding_call(self) -> None:
         old_embed_text = rag_core.embed_text

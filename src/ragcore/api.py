@@ -3,24 +3,37 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import re
 import time
+import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rag_core import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
     DEFAULT_CHAT_MODEL,
     DEFAULT_EMBED_MODEL,
+    INDEX_VERSION,
     QDRANT_COLLECTION,
     QDRANT_URL,
+    ChunkRecord,
     RagError,
     answer_with_context_stream,
+    chunk_pages,
     compress_chunk_for_question,
+    document_to_pages,
+    embed_texts,
     estimate_query_impact,
     impact_assumptions,
     index_stats,
@@ -28,10 +41,14 @@ from rag_core import (
     model_catalog,
     ollama_runtime_config,
     qdrant_count,
+    qdrant_delete_source_versions,
     qdrant_ensure_payload_indexes,
     qdrant_is_available,
     qdrant_source_stats,
+    qdrant_source_version_exists,
+    qdrant_upsert_chunks,
     resolve_vector_backend,
+    resolve_embedding_model,
     response_profile_catalog,
     retrieve_context,
 )
@@ -46,16 +63,32 @@ from ragcore.nba_tools import (
 from ragcore.qdrant_runtime import ManagedQdrant, QDRANT_LOG, QDRANT_STORAGE
 
 WEB_DIR = PROJECT_ROOT / "web"
+UPLOAD_DIR = PROJECT_ROOT / "data" / "uploads"
 
 STATUS_CACHE_SECONDS = 3.0
+MAX_CONVERSATION_MESSAGES = 6
+MAX_CONVERSATION_CHARS = 900
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_UPLOAD_FILES = 10
+UPLOAD_READ_BYTES = 1024 * 1024
+UPLOAD_BATCH_SIZE = 32
+SUPPORTED_UPLOAD_SUFFIXES = {".pdf", ".txt", ".md", ".markdown", ".docx"}
 _STATUS_CACHE: tuple[float, dict] | None = None
 _MANAGED_QDRANT: ManagedQdrant | None = None
+
+
+class ConversationMessage(BaseModel):
+    """Turno breve de conversacion enviado por la UI para resolver referencias."""
+
+    role: str = Field(default="", max_length=20)
+    content: str = Field(default="", max_length=3000)
 
 
 class AskRequest(BaseModel):
     """Payload validado automaticamente por FastAPI/Pydantic."""
 
     question: str = Field(default="", min_length=0, max_length=4000)
+    conversation_history: list[ConversationMessage] = Field(default_factory=list, alias="conversationHistory")
     mode: str = Field(default="answer")
     response_profile: str = Field(default="normal", alias="responseProfile")
     source: str = Field(default="auto")
@@ -152,6 +185,11 @@ def runtime_status() -> dict:
     return status
 
 
+def invalidate_status_cache() -> None:
+    global _STATUS_CACHE
+    _STATUS_CACHE = None
+
+
 def bounded_int(value: object, default: int, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
@@ -176,6 +214,245 @@ def chunk_to_dict(index: int, question: str, chunk, max_chars: int) -> dict:
         "page_end": chunk.page_end,
         "preview": compress_chunk_for_question(question, chunk.content, max_chars),
     }
+
+
+def user_document_requested(question: str) -> bool:
+    lowered = normalize_query(question)
+    user_doc_terms = (
+        "documento subido",
+        "documentos subidos",
+        "archivo subido",
+        "archivos subidos",
+        "pdf subido",
+        "mi documento",
+        "mi archivo",
+        "el documento que subi",
+        "el documento que subí",
+        "lo que he subido",
+        "lo que subi",
+        "lo que subí",
+    )
+    return any(term in lowered for term in user_doc_terms)
+
+
+def safe_upload_name(filename: str) -> str:
+    candidate = Path(filename or "documento.txt").name
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", candidate).strip("._")
+    return stem[:120] or "documento.txt"
+
+
+def text_pages_from_upload(path: Path) -> list[str]:
+    try:
+        return document_to_pages(path)
+    except RuntimeError as exc:
+        raise RagError(str(exc)) from exc
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(UPLOAD_READ_BYTES), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def index_user_document(
+    path: Path,
+    embedding_model: str,
+    *,
+    filename: str | None = None,
+    content_sha256: str | None = None,
+) -> dict:
+    if not qdrant_is_available(timeout=0.6):
+        raise RagError(
+            f"Qdrant no esta disponible en {QDRANT_URL}. "
+            "Arranca la API de nuevo o levanta Qdrant antes de subir documentos."
+        )
+
+    document_name = safe_upload_name(filename or path.name)
+    source_file = f"user/{document_name}"
+    document_hash = content_sha256 or file_sha256(path)
+    resolved_embedding_model = resolve_embedding_model(embedding_model)
+    version_material = "|".join(
+        (
+            document_hash,
+            resolved_embedding_model,
+            str(INDEX_VERSION),
+            str(DEFAULT_CHUNK_SIZE),
+            str(DEFAULT_CHUNK_OVERLAP),
+        )
+    )
+    document_version = "index:" + hashlib.sha256(
+        version_material.encode("utf-8")
+    ).hexdigest()
+    pages = text_pages_from_upload(path)
+    if not pages:
+        raise RagError("No pude extraer texto util del documento.")
+
+    chunk_tuples = chunk_pages(
+        source_file,
+        pages,
+        chunk_size=DEFAULT_CHUNK_SIZE,
+        overlap=DEFAULT_CHUNK_OVERLAP,
+    )
+    if not chunk_tuples:
+        raise RagError("El documento no genero chunks indexables.")
+
+    if qdrant_source_version_exists(
+        source_file,
+        document_version,
+        resolved_embedding_model,
+        collection=QDRANT_COLLECTION,
+        index_version=INDEX_VERSION,
+        chunk_size=DEFAULT_CHUNK_SIZE,
+        chunk_overlap=DEFAULT_CHUNK_OVERLAP,
+        expected_chunks=len(chunk_tuples),
+    ):
+        return {
+            "source_file": source_file,
+            "filename": document_name,
+            "pages": len(pages),
+            "chunks": len(chunk_tuples),
+            "embedding_model": resolved_embedding_model,
+            "collection": QDRANT_COLLECTION,
+            "document_version": document_version,
+            "unchanged": True,
+        }
+
+    chunks: list[ChunkRecord] = []
+    for start in range(0, len(chunk_tuples), UPLOAD_BATCH_SIZE):
+        batch = chunk_tuples[start : start + UPLOAD_BATCH_SIZE]
+        texts = [item[3] for item in batch]
+        titles = [document_name for _ in batch]
+        embeddings = embed_texts(
+            texts,
+            model=resolved_embedding_model,
+            task_type="RETRIEVAL_DOCUMENT",
+            titles=titles,
+        )
+        for (chunk_index, page_start, page_end, content), embedding in zip(batch, embeddings):
+            chunks.append(
+                ChunkRecord(
+                    source_file=source_file,
+                    page_start=page_start,
+                    page_end=page_end,
+                    chunk_index=chunk_index,
+                    content=content,
+                    embedding=embedding,
+                )
+            )
+
+    qdrant_upsert_chunks(
+        chunks,
+        embedding_model=resolved_embedding_model,
+        index_version=INDEX_VERSION,
+        chunk_size=DEFAULT_CHUNK_SIZE,
+        chunk_overlap=DEFAULT_CHUNK_OVERLAP,
+        collection=QDRANT_COLLECTION,
+        document_version=document_version,
+        extra_payload={
+            "original_filename": document_name,
+            "content_sha256": document_hash,
+            "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    cleanup_warning = ""
+    try:
+        qdrant_delete_source_versions(
+            source_file,
+            keep_version=document_version,
+            collection=QDRANT_COLLECTION,
+        )
+    except Exception as exc:  # noqa: BLE001
+        cleanup_warning = (
+            "La nueva version esta indexada, pero no se pudieron limpiar "
+            f"versiones anteriores: {exc}"
+        )
+    invalidate_status_cache()
+    return {
+        "source_file": source_file,
+        "filename": document_name,
+        "pages": len(pages),
+        "chunks": len(chunks),
+        "embedding_model": resolved_embedding_model,
+        "collection": QDRANT_COLLECTION,
+        "document_version": document_version,
+        "unchanged": False,
+        "warning": cleanup_warning,
+    }
+
+
+async def stage_upload(file: UploadFile) -> tuple[str, Path, int, str]:
+    filename = safe_upload_name(file.filename or "")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SUPPORTED_UPLOAD_SUFFIXES:
+        raise RagError("Formato no soportado. Sube PDF, TXT, Markdown o DOCX.")
+
+    staging_dir = UPLOAD_DIR / ".staging"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged = staging_dir / f"{uuid.uuid4().hex}{suffix}"
+    digest = hashlib.sha256()
+    size = 0
+    # Starlette assumes file-like objects without ``_rolled`` are disk files and
+    # delegates their I/O to a worker thread.  Plain in-memory objects (for
+    # example BytesIO in API clients and tests) are safe to read synchronously;
+    # doing so also avoids a Python 3.14/AnyIO worker shutdown hang.
+    direct_io = not hasattr(file.file, "_rolled")
+    try:
+        with staged.open("wb") as stream:
+            while True:
+                block = (
+                    file.file.read(UPLOAD_READ_BYTES)
+                    if direct_io
+                    else await file.read(UPLOAD_READ_BYTES)
+                )
+                if not block:
+                    break
+                size += len(block)
+                if size > MAX_UPLOAD_BYTES:
+                    raise RagError("El documento supera el limite de 15 MB.")
+                digest.update(block)
+                stream.write(block)
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+    finally:
+        if direct_io:
+            file.file.close()
+        else:
+            await file.close()
+
+    if size == 0:
+        staged.unlink(missing_ok=True)
+        raise RagError("El archivo esta vacio.")
+    return filename, staged, size, digest.hexdigest()
+
+
+async def persist_and_index_upload(file: UploadFile, embedding_model: str) -> dict:
+    filename, staged, size, content_sha256 = await stage_upload(file)
+    target = UPLOAD_DIR / filename
+    try:
+        result = index_user_document(
+            staged,
+            embedding_model,
+            filename=filename,
+            content_sha256=content_sha256,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(staged, target)
+        except OSError as exc:
+            result["warning"] = (
+                str(result.get("warning") or "")
+                + " El indice se actualizo, pero no se pudo guardar la copia local: "
+                + str(exc)
+            ).strip()
+            staged.unlink(missing_ok=True)
+        result["bytes"] = size
+        return result
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -> bool:
@@ -206,8 +483,24 @@ def should_retrieve_documents(question: str, mode: str, has_api_results: bool) -
         "traveling",
         "vigente",
         "documento",
+        "segun",
+        "según",
+        "explica",
+        "historia",
+        "historico",
+        "histórico",
+        "por que",
+        "por qué",
+        "estrategia",
+        "tactica",
+        "táctica",
     )
     return any(term in lowered for term in document_terms)
+
+
+def has_usable_api_results(api_results: list) -> bool:
+    """Un fallo de NBA Stats no debe bloquear el fallback RAG; un resultado vacio valido si."""
+    return any(not result.error for result in api_results)
 
 
 def document_focus_question(question: str) -> str:
@@ -269,6 +562,77 @@ def document_focus_question(question: str) -> str:
     return ". ".join(doc_parts) if doc_parts else question
 
 
+def sanitized_conversation_history(messages: list[ConversationMessage]) -> list[dict[str, str]]:
+    cleaned: list[dict[str, str]] = []
+    for message in messages[-MAX_CONVERSATION_MESSAGES:]:
+        role = message.role.strip().lower()
+        if role not in {"user", "assistant"}:
+            continue
+        content = " ".join(message.content.strip().split())
+        if not content:
+            continue
+        cleaned.append({"role": role, "content": content[:MAX_CONVERSATION_CHARS]})
+    return cleaned
+
+
+def conversation_context_text(messages: list[dict[str, str]]) -> str:
+    lines = []
+    for message in messages:
+        label = "Usuario" if message["role"] == "user" else "Asistente"
+        lines.append(f"{label}: {message['content']}")
+    return "\n".join(lines)
+
+
+def is_followup_question(question: str) -> bool:
+    normalized = normalize_query(question).strip()
+    if not normalized:
+        return False
+    tokens = normalized.split()
+    if normalized.startswith(("pero ", "y ", "entonces ", "segun eso", "segun lo anterior")):
+        return True
+    followup_terms = (
+        "cual es",
+        "cuál es",
+        "cuales son",
+        "cuáles son",
+        "eso",
+        "esa",
+        "ese",
+        "esta",
+        "este",
+        "lo anterior",
+        "la anterior",
+        "la mas grave",
+        "la más grave",
+        "que conducta",
+        "qué conducta",
+    )
+    if any(term in normalized for term in followup_terms):
+        return True
+    definition_starters = ("que es ", "qué es ", "que son ", "qué son ", "what is ", "define ")
+    if normalized.startswith(definition_starters):
+        return False
+    return len(tokens) <= 4 and normalized.endswith("?")
+
+
+def contextualize_question(question: str, messages: list[dict[str, str]]) -> str:
+    if not messages or not is_followup_question(question):
+        return question
+
+    last_user = next((msg["content"] for msg in reversed(messages) if msg["role"] == "user"), "")
+    last_assistant = next((msg["content"] for msg in reversed(messages) if msg["role"] == "assistant"), "")
+    if not last_user and not last_assistant:
+        return question
+
+    context_parts = []
+    if last_user:
+        context_parts.append(f"pregunta previa: {last_user}")
+    if last_assistant:
+        context_parts.append(f"respuesta previa: {last_assistant}")
+    context = "; ".join(context_parts)
+    return f"{question} Contexto conversacional para resolver la referencia: {context}"
+
+
 def ndjson_event(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False) + "\n"
 
@@ -280,6 +644,13 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
         question = payload.question.strip()
         if not question:
             raise RagError("Escribe una pregunta antes de consultar.")
+        conversation_history = sanitized_conversation_history(payload.conversation_history)
+        conversation_context = conversation_context_text(conversation_history)
+        effective_question = contextualize_question(question, conversation_history)
+
+        yield ndjson_event(
+            {"type": "progress", "stage": "understanding", "message": "Entendiendo tu pregunta"}
+        )
 
         mode = payload.mode.strip() or "answer"
         response_profile = payload.response_profile.strip() or "normal"
@@ -288,6 +659,10 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             response_profile = "normal"
         profile_config = profile_catalog.get(response_profile, profile_catalog["normal"])
         source = payload.source.strip() or "auto"
+        if source == "auto" and user_document_requested(effective_question):
+            source = "user"
+        if source == "user" and mode == "compare":
+            mode = "answer"
         top_k = bounded_int(payload.top_k, int(profile_config["top_k"]), 1, 10)
         max_chunk_chars = bounded_int(
             payload.max_chunk_chars,
@@ -326,23 +701,27 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 raise RagError("mmrLambda debe ser un numero entre 0 y 1.")
             extra_kwargs["mmr_lambda"] = float(payload.mmr_lambda)
 
+        yield ndjson_event(
+            {"type": "progress", "stage": "sources", "message": "Buscando la mejor evidencia"}
+        )
         api_started_at = time.perf_counter()
-        api_results = maybe_fetch_nba_api(question)
+        api_results = [] if source == "user" else maybe_fetch_nba_api(effective_question)
         api_elapsed = time.perf_counter() - api_started_at
         api_context = nba_api_results_to_prompt(api_results)
         api_payload = nba_api_results_to_dict(api_results)
+        usable_api_results = has_usable_api_results(api_results)
         use_document_retrieval = should_retrieve_documents(
-            question,
+            effective_question,
             mode,
-            bool(api_results),
+            usable_api_results,
         )
-        doc_question = document_focus_question(question) if use_document_retrieval and api_results else question
+        doc_question = document_focus_question(effective_question) if use_document_retrieval and api_results else effective_question
 
         retrieval_started_at = time.perf_counter()
         if not use_document_retrieval:
             contexts = []
             source_preference = "nba-api"
-            retrieval_question = question
+            retrieval_question = effective_question
             total_chunks = 0
         elif mode == "compare":
             first = retrieve_context(
@@ -389,6 +768,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 "mode": mode,
                 "response_profile": response_profile,
                 "source_preference": source_preference,
+                "original_question": question,
+                "effective_question": effective_question,
+                "conversation_used": effective_question != question,
                 "retrieval_question": retrieval_question,
                 "total_chunks": total_chunks,
                 "retrieval_seconds": retrieval_elapsed,
@@ -415,7 +797,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             )
             return
 
-        direct_api_answer = deterministic_api_answer(question, api_results)
+        direct_api_answer = deterministic_api_answer(effective_question, api_results)
         if direct_api_answer and not contexts:
             generation_started_at = time.perf_counter()
             yield ndjson_event({"type": "token", "token": direct_api_answer})
@@ -431,6 +813,9 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             )
             return
 
+        yield ndjson_event(
+            {"type": "progress", "stage": "writing", "message": "Redactando una respuesta precisa"}
+        )
         generation_started_at = time.perf_counter()
         mixed_direct_api_answer = direct_api_answer if direct_api_answer and contexts else ""
         generation_for_model = dict(generation_overrides)
@@ -448,6 +833,8 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             generation_overrides=generation_for_model,
             api_context="" if mixed_direct_api_answer else api_context,
             response_profile=response_profile,
+            conversation_context=conversation_context,
+            document_scope="user" if source == "user" else None,
         ):
             yield ndjson_event({"type": "token", "token": token})
         if mixed_direct_api_answer:
@@ -519,9 +906,83 @@ async def api_status() -> dict:
     return runtime_status()
 
 
+@app.get("/api/health", tags=["runtime"], summary="Comprobar que la API esta activa")
+async def api_health() -> dict[str, str]:
+    """Liveness probe deliberadamente independiente de Qdrant y Ollama."""
+    return {"status": "ok"}
+
+
 @app.get("/api/models", tags=["runtime"])
 async def api_models() -> dict:
     return model_catalog()
+
+
+@app.post("/api/documents/upload", tags=["rag"])
+async def api_upload_document(
+    file: UploadFile = File(...),
+    embedding_model: str = Form(default=DEFAULT_EMBED_MODEL),
+) -> dict:
+    try:
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        return {
+            "ok": True,
+            "document": await persist_and_index_upload(file, embedding_model),
+        }
+    except RagError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/documents/upload-batch", tags=["rag"])
+async def api_upload_documents_batch(
+    files: list[UploadFile] = File(...),
+    embedding_model: str = Form(default=DEFAULT_EMBED_MODEL),
+) -> dict:
+    if not files:
+        raise HTTPException(status_code=400, detail="Selecciona al menos un documento.")
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Se permiten como maximo {MAX_UPLOAD_FILES} archivos por lote.",
+        )
+    safe_names = [safe_upload_name(file.filename or "") for file in files]
+    duplicate_names = sorted(
+        name for name in set(safe_names) if safe_names.count(name) > 1
+    )
+    if duplicate_names:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "El lote contiene nombres de archivo duplicados: "
+                + ", ".join(duplicate_names)
+            ),
+        )
+
+    documents: list[dict] = []
+    errors: list[dict] = []
+    for file in files:
+        original_name = file.filename or "documento"
+        try:
+            documents.append(await persist_and_index_upload(file, embedding_model))
+        except RagError as exc:
+            errors.append({"filename": original_name, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(
+                {
+                    "filename": original_name,
+                    "error": f"Error inesperado al indexar: {exc}",
+                }
+            )
+    invalidate_status_cache()
+    unchanged = sum(bool(document.get("unchanged")) for document in documents)
+    return {
+        "ok": not errors,
+        "documents": documents,
+        "errors": errors,
+        "indexed": len(documents),
+        "updated": len(documents) - unchanged,
+        "unchanged": unchanged,
+        "failed": len(errors),
+    }
 
 
 @app.post("/api/ask-stream", tags=["rag"])

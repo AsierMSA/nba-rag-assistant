@@ -71,7 +71,12 @@ def qdrant_ensure_collection(
 def qdrant_ensure_payload_indexes(collection: str = QDRANT_COLLECTION) -> None:
     _, qmodels, _ = _require_qdrant()
     client = qdrant_client()
-    for field_name in ("source_kind", "source_file", "embedding_model"):
+    for field_name in (
+        "source_kind",
+        "source_file",
+        "embedding_model",
+        "document_version",
+    ):
         try:
             client.create_payload_index(  # type: ignore[attr-defined]
                 collection_name=collection,
@@ -109,11 +114,109 @@ def qdrant_delete_sources(
     client.delete(  # type: ignore[attr-defined]
         collection_name=collection,
         points_selector=qmodels.Filter(should=should),
+        wait=True,
     )
 
 
-def stable_chunk_id(source_file: str, chunk_index: int, page_start: int, page_end: int) -> int:
-    raw = f"{source_file}|{chunk_index}|{page_start}|{page_end}"
+def qdrant_delete_source_versions(
+    source_file: str,
+    keep_version: str,
+    collection: str = QDRANT_COLLECTION,
+) -> None:
+    """Elimina versiones antiguas solo despues de confirmar la nueva."""
+    _, qmodels, _ = _require_qdrant()
+    client = qdrant_client()
+    selector = qmodels.Filter(
+        must=[
+            qmodels.FieldCondition(
+                key="source_file",
+                match=qmodels.MatchValue(value=source_file),
+            )
+        ],
+        must_not=[
+            qmodels.FieldCondition(
+                key="document_version",
+                match=qmodels.MatchValue(value=keep_version),
+            )
+        ],
+    )
+    client.delete(  # type: ignore[attr-defined]
+        collection_name=collection,
+        points_selector=selector,
+        wait=True,
+    )
+
+
+def qdrant_source_version_exists(
+    source_file: str,
+    document_version: str,
+    embedding_model: str,
+    collection: str = QDRANT_COLLECTION,
+    index_version: int | None = None,
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+    expected_chunks: int | None = None,
+) -> bool:
+    _, qmodels, _ = _require_qdrant()
+    client = qdrant_client()
+    conditions = [
+        qmodels.FieldCondition(
+            key="source_file",
+            match=qmodels.MatchValue(value=source_file),
+        ),
+        qmodels.FieldCondition(
+            key="document_version",
+            match=qmodels.MatchValue(value=document_version),
+        ),
+        qmodels.FieldCondition(
+            key="embedding_model",
+            match=qmodels.MatchValue(
+                value=normalize_model_identity(embedding_model)
+            ),
+        ),
+    ]
+    for key, value in (
+        ("index_version", index_version),
+        ("chunk_size", chunk_size),
+        ("chunk_overlap", chunk_overlap),
+    ):
+        if value is not None:
+            conditions.append(
+                qmodels.FieldCondition(
+                    key=key,
+                    match=qmodels.MatchValue(value=int(value)),
+                )
+            )
+    filt = qmodels.Filter(must=conditions)
+    try:
+        result = client.count(  # type: ignore[attr-defined]
+            collection_name=collection,
+            count_filter=filt,
+            exact=True,
+        )
+    except Exception:
+        return False
+    count = int(getattr(result, "count", 0) or 0)
+    if expected_chunks is not None:
+        return count == expected_chunks
+    return count > 0
+
+
+def stable_chunk_id(
+    source_file: str,
+    chunk_index: int,
+    page_start: int,
+    page_end: int,
+    document_version: str | None = None,
+) -> int:
+    if document_version:
+        raw = (
+            f"{source_file}|{document_version}|{chunk_index}|"
+            f"{page_start}|{page_end}"
+        )
+    else:
+        # Conserva exactamente los IDs historicos del corpus NBA.
+        raw = f"{source_file}|{chunk_index}|{page_start}|{page_end}"
     digest = hashlib.blake2b(raw.encode("utf-8"), digest_size=8).digest()
     value = int.from_bytes(digest, byteorder="big", signed=False)
     return int(value % (2**63 - 1))
@@ -127,14 +230,25 @@ def qdrant_upsert_chunks(
     chunk_overlap: int,
     collection: str = QDRANT_COLLECTION,
     batch_size: int = 128,
+    document_version: str | None = None,
+    extra_payload: dict | None = None,
 ) -> None:
     if not chunks:
         return
     _, qmodels, _ = _require_qdrant()
     client = qdrant_client()
     vector_size = len(chunks[0].embedding)
+    if vector_size <= 0:
+        raise RagError("No se pueden indexar chunks sin embedding.")
+    if any(len(chunk.embedding) != vector_size for chunk in chunks):
+        raise RagError("Todos los embeddings del lote deben tener la misma dimension.")
     qdrant_ensure_collection(vector_size=vector_size, collection=collection)
     embedding_id = normalize_model_identity(embedding_model)
+    safe_extra_payload = {
+        str(key): value
+        for key, value in (extra_payload or {}).items()
+        if isinstance(value, (str, int, float, bool)) or value is None
+    }
 
     for start in range(0, len(chunks), batch_size):
         batch = chunks[start : start + batch_size]
@@ -151,7 +265,10 @@ def qdrant_upsert_chunks(
                 "index_version": int(index_version),
                 "chunk_size": int(chunk_size),
                 "chunk_overlap": int(chunk_overlap),
+                **safe_extra_payload,
             }
+            if document_version:
+                payload["document_version"] = document_version
             points.append(
                 qmodels.PointStruct(
                     id=stable_chunk_id(
@@ -159,30 +276,42 @@ def qdrant_upsert_chunks(
                         chunk.chunk_index,
                         chunk.page_start,
                         chunk.page_end,
+                        document_version=document_version,
                     ),
                     vector=chunk.embedding,
                     payload=payload,
                 )
             )
-        client.upsert(collection_name=collection, points=points)  # type: ignore[attr-defined]
+        client.upsert(  # type: ignore[attr-defined]
+            collection_name=collection,
+            points=points,
+            wait=True,
+        )
 
 
 def qdrant_count(
     collection: str = QDRANT_COLLECTION,
     embedding_model: str | None = None,
+    source_preference: str | None = None,
 ) -> int:
     _, qmodels, _ = _require_qdrant()
     client = qdrant_client()
-    filt = None
+    conditions = []
     if embedding_model:
-        filt = qmodels.Filter(
-            must=[
-                qmodels.FieldCondition(
-                    key="embedding_model",
-                    match=qmodels.MatchValue(value=normalize_model_identity(embedding_model)),
-                )
-            ]
+        conditions.append(
+            qmodels.FieldCondition(
+                key="embedding_model",
+                match=qmodels.MatchValue(value=normalize_model_identity(embedding_model)),
+            )
         )
+    if source_preference in {"rules", "cba", "user"}:
+        conditions.append(
+            qmodels.FieldCondition(
+                key="source_kind",
+                match=qmodels.MatchValue(value=source_preference),
+            )
+        )
+    filt = qmodels.Filter(must=conditions) if conditions else None
     result = client.count(  # type: ignore[attr-defined]
         collection_name=collection, count_filter=filt, exact=False
     )
@@ -230,11 +359,17 @@ def qdrant_source_stats(
                     "source_kind": str(payload.get("source_kind") or source_kind_for_file(source_file)),
                     "embedding_model": str(payload.get("embedding_model") or ""),
                     "chunks": 0,
+                    "document_version": str(payload.get("document_version") or ""),
+                    "uploaded_at": str(payload.get("uploaded_at") or ""),
                 },
             )
             entry["chunks"] += 1
             if not entry["embedding_model"] and payload.get("embedding_model"):
                 entry["embedding_model"] = str(payload.get("embedding_model"))
+            if not entry["document_version"] and payload.get("document_version"):
+                entry["document_version"] = str(payload.get("document_version"))
+            if not entry["uploaded_at"] and payload.get("uploaded_at"):
+                entry["uploaded_at"] = str(payload.get("uploaded_at"))
         if next_offset is None:
             break
 
@@ -256,7 +391,7 @@ def qdrant_search_candidates(
             match=qmodels.MatchValue(value=normalize_model_identity(embedding_model)),
         )
     ]
-    if source_preference in {"rules", "cba"}:
+    if source_preference in {"rules", "cba", "user"}:
         must.append(
             qmodels.FieldCondition(
                 key="source_kind",
@@ -270,12 +405,15 @@ def qdrant_search_candidates(
         limit=int(limit),
         query_filter=filt,
         with_payload=True,
-        with_vectors=False,
+        with_vectors=True,
     )
     hits = getattr(response, "points", response)
     results: list[ChunkRecord] = []
     for hit in hits or []:
         payload = getattr(hit, "payload", {}) or {}
+        vector = getattr(hit, "vector", []) or []
+        if isinstance(vector, dict):
+            vector = next(iter(vector.values()), [])
         results.append(
             ChunkRecord(
                 source_file=str(payload.get("source_file") or ""),
@@ -283,7 +421,7 @@ def qdrant_search_candidates(
                 page_end=int(payload.get("page_end") or 1),
                 chunk_index=int(payload.get("chunk_index") or 0),
                 content=str(payload.get("content") or ""),
-                embedding=[],
+                embedding=[float(value) for value in vector] if vector else [],
                 score=float(getattr(hit, "score", 0.0) or 0.0),
             )
         )

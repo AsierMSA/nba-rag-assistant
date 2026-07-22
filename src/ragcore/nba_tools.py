@@ -227,11 +227,13 @@ def fetch_standings(
     season: str | None = None,
     conference: str | None = None,
     rank: int | None = None,
+    division: str | None = None,
+    team: dict[str, Any] | None = None,
 ) -> NbaApiResult:
     season = season or current_nba_season()
     records = cached_standings_records(season)
-    team = find_team(question)
-    division = find_division(question)
+    team = team or find_team(question)
+    division = division or find_division(question)
     if team:
         rows = [row for row in records if str(row.get("TeamID")) == str(team["id"])]
         title = f"Clasificación NBA {season}: {team['full_name']}"
@@ -277,12 +279,12 @@ def fetch_standings(
     )
 
 
-def fetch_playoff_picture(question: str) -> NbaApiResult:
+def fetch_playoff_picture(question: str, conference: str | None = None) -> NbaApiResult:
     season = current_nba_season()
     season_id = "2" + season.split("-")[0]
     rows = cached_playoff_picture_records(season_id)
 
-    conference = requested_conference(question)
+    conference = conference or requested_conference(question)
     if conference:
         rows = [row for row in rows if str(row.get("CONFERENCE")) == conference]
 
@@ -308,10 +310,12 @@ def fetch_schedule(
     question: str,
     team: dict[str, Any] | None = None,
     playoffs_only: bool = False,
+    season: str | None = None,
 ) -> NbaApiResult:
-    season = current_nba_season()
+    season = season or current_nba_season()
     rows = cached_schedule_records(season)
     today = date.today()
+    current_season = season == current_nba_season(today)
     filtered = []
     for row in rows:
         game_date = parse_schedule_date(row.get("gameDate") or row.get("gameDateUTC"))
@@ -325,7 +329,7 @@ def fetch_schedule(
             playoff_markers = ("first round", "semifinals", "conference finals", "nba finals")
             if not any(marker in label_text for marker in playoff_markers):
                 continue
-        elif game_date < today:
+        elif current_season and game_date < today:
             continue
         if team and str(team["id"]) not in {
             str(row.get("homeTeam_teamId")),
@@ -636,8 +640,16 @@ def required_team(question: str, message: str) -> dict[str, Any]:
     return team
 
 
+def team_from_plan(plan: NbaQueryPlan, question: str, message: str) -> dict[str, Any]:
+    """Reutiliza la entidad validada por el planner y evita una segunda inferencia."""
+    if plan.team_id is not None:
+        return {"id": plan.team_id, "full_name": plan.team_name or "Equipo NBA"}
+    return required_team(question, message)
+
+
 def handle_standings(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    return [fetch_standings(question, season=plan.season, conference=plan.conference, rank=plan.rank)]
+    team = team_from_plan(plan, question, "") if plan.team_id is not None else None
+    return [fetch_standings(question, season=plan.season, conference=plan.conference, rank=plan.rank, division=plan.division, team=team)]
 
 
 def handle_mvp_candidates(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
@@ -657,11 +669,11 @@ def handle_champion(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
 
 
 def handle_playoff_picture(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    return [fetch_playoff_picture(question)]
+    return [fetch_playoff_picture(question, conference=plan.conference)]
 
 
 def handle_playoff_team_path(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    team = required_team(question, "Para consultar una ronda de playoffs necesito reconocer un equipo.")
+    team = team_from_plan(plan, question, "Para consultar una ronda de playoffs necesito reconocer un equipo.")
     return [fetch_team_playoff_path(team)]
 
 
@@ -670,15 +682,19 @@ def handle_playoff_schedule(question: str, plan: NbaQueryPlan) -> list[NbaApiRes
 
 
 def handle_schedule(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    return [fetch_schedule(question, team=find_team(question))]
+    team = team_from_plan(plan, question, "") if plan.team_id is not None else None
+    if plan.target_date:
+        return [fetch_schedule_for_date(question, plan.target_date, team=team)]
+    return [fetch_schedule(question, team=team, season=plan.season)]
 
 
 def handle_scoreboard(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    return [fetch_scoreboard(question, find_team(question), target_date=plan.target_date)]
+    team = team_from_plan(plan, question, "") if plan.team_id is not None else None
+    return [fetch_scoreboard(question, team, target_date=plan.target_date)]
 
 
 def handle_roster(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    team = required_team(question, "Para consultar roster necesito que la pregunta mencione un equipo.")
+    team = team_from_plan(plan, question, "Para consultar roster necesito que la pregunta mencione un equipo.")
     return [fetch_roster(team)]
 
 
@@ -690,12 +706,12 @@ def handle_player_stats(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]
 
 
 def handle_team_games(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    team = required_team(question, "Para consultar partidos recientes necesito reconocer una franquicia NBA.")
+    team = team_from_plan(plan, question, "Para consultar partidos recientes necesito reconocer una franquicia NBA.")
     return [fetch_team_game_log(team)]
 
 
 def handle_team_stats(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    team = required_team(question, "Para consultar estadísticas de equipo necesito reconocer una franquicia NBA.")
+    team = team_from_plan(plan, question, "Para consultar estadísticas de equipo necesito reconocer una franquicia NBA.")
     if wants_recent_games(question):
         return [fetch_team_game_log(team)]
     return [fetch_team_stats(team)]

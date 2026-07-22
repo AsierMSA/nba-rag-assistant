@@ -19,6 +19,7 @@ from ragcore.nba_tools import (  # noqa: E402
     detect_nba_api_intent,
     deterministic_api_answer,
     fetch_scoreboard,
+    handle_schedule,
     find_player,
     find_team,
     float_or_zero,
@@ -28,6 +29,7 @@ from ragcore.nba_tools import (  # noqa: E402
     nba_api_results_to_dict,
     parse_schedule_date,
 )
+from ragcore.nba_semantics import parse_question_date  # noqa: E402
 
 
 class NbaToolsTests(unittest.TestCase):
@@ -42,6 +44,13 @@ class NbaToolsTests(unittest.TestCase):
         self.assertEqual(parse_schedule_date("2026-05-17"), date(2026, 5, 17))
         self.assertEqual(parse_schedule_date(datetime(2026, 5, 17, 21, 0)), date(2026, 5, 17))
         self.assertIsNone(parse_schedule_date("no es fecha"))
+
+    def test_question_date_parser_supports_spanish_english_and_iso(self) -> None:
+        today = date(2026, 7, 10)
+        self.assertEqual(parse_question_date("partidos tomorrow", today), date(2026, 7, 11))
+        self.assertEqual(parse_question_date("partidos el 17/05/2026", today), date(2026, 5, 17))
+        self.assertEqual(parse_question_date("games 2026-05-17", today), date(2026, 5, 17))
+        self.assertIsNone(parse_question_date("partidos el 35/19/2026", today))
 
     def test_numeric_helpers_handle_float_strings_and_nan(self) -> None:
         self.assertEqual(int_or_zero("3.0"), 3)
@@ -156,11 +165,32 @@ class NbaToolsTests(unittest.TestCase):
         self.assertIsNone(
             detect_nba_api_intent("Que es una violacion de pasos segun las reglas?")
         )
+        self.assertEqual(detect_nba_api_intent("What is the Celtics next game?"), "schedule")
+        self.assertIsNone(detect_nba_api_intent("Explica la historia de los Lakers"))
+        self.assertIsNone(detect_nba_api_intent("Que es un base en baloncesto?"))
+        self.assertIsNone(detect_nba_api_intent("Roster actual de la NBA"))
         self.assertIsNone(
             detect_nba_api_intent(
                 "Que medidas tiene la NBA para evitar que los equipos consigan demasiado poder baloncestistico?"
             )
         )
+
+    def test_schedule_handler_uses_validated_plan_instead_of_resolving_again(self) -> None:
+        plan = build_nba_query_plan("Cuando juegan los Lakers?")
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        with (
+            patch("ragcore.nba_tools.find_team", return_value=None),
+            patch("ragcore.nba_tools.fetch_schedule") as fetch_schedule_mock,
+        ):
+            fetch_schedule_mock.return_value = NbaApiResult(
+                kind="schedule", title="x", summary="x", rows=[], fields=[]
+            )
+            handle_schedule("texto reformulado sin alias", plan)
+
+        called_team = fetch_schedule_mock.call_args.kwargs["team"]
+        self.assertEqual(called_team["id"], 1610612747)
+        self.assertEqual(called_team["full_name"], "Los Angeles Lakers")
 
     def test_missing_nba_api_dependency_does_not_break_policy_questions(self) -> None:
         self.assertEqual(
@@ -329,6 +359,21 @@ class NbaToolsTests(unittest.TestCase):
             answer,
             "Stephen Curry promedia 26.4 puntos, 4.5 rebotes y 5.1 asistencias en 2023-24. [NBA API 1]",
         )
+
+    def test_deterministic_player_percentage_answer_is_human_readable(self) -> None:
+        answer = deterministic_api_answer(
+            "What is Curry's 3pt percentage?",
+            [
+                NbaApiResult(
+                    kind="player_stats",
+                    title="Estadísticas de Stephen Curry",
+                    summary="Regular season.",
+                    fields=["SEASON_ID", "FG3_PCT"],
+                    rows=[{"SEASON_ID": "2025-26", "FG3_PCT": 0.421}],
+                )
+            ],
+        )
+        self.assertEqual(answer, "Stephen Curry tiene 42.1% de acierto en triples en 2025-26. [NBA API 1]")
 
     def test_deterministic_standings_answer_handles_wins_question(self) -> None:
         answer = deterministic_api_answer(

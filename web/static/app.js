@@ -15,8 +15,15 @@ const chunkInput = document.querySelector("#chunkInput");
 const modelInput = document.querySelector("#modelInput");
 const embeddingInput = document.querySelector("#embeddingInput");
 const rerankInput = document.querySelector("#rerankInput");
+const uploadForm = document.querySelector("#uploadForm");
+const documentInput = document.querySelector("#documentInput");
+const uploadButton = document.querySelector("#uploadButton");
+const uploadStatus = document.querySelector("#uploadStatus");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
+const stopButton = document.querySelector("#stopButton");
+const newChatButton = document.querySelector("#newChatButton");
+const chatHistoryList = document.querySelector("#chatHistoryList");
 
 // New layout selectors
 const sidebarToggle = document.querySelector("#sidebarToggle");
@@ -28,47 +35,67 @@ const composerContainer = document.querySelector(".composer-container");
 // Cumulative water savings for this session (in ml)
 let totalWaterSavedMl = 0;
 let isStreaming = false;
+let conversationHistory = [];
+let activeRequestController = null;
+let chatSessions = [];
+let activeChatId = null;
+
+const CHAT_HISTORY_STORAGE_KEY = "nba-rag-chat-history-v1";
+const ACTIVE_CHAT_STORAGE_KEY = "nba-rag-active-chat-v1";
+const MAX_STORED_CHATS = 20;
+const MAX_STORED_MESSAGES = 24;
+const MAX_STORED_MESSAGE_CHARS = 6000;
 
 let PROFILE_PRESETS = {
   fast: {
-    model: "qwen2.5:1.5b",
+    model: "gemma3:1b",
     topK: 2,
     maxChunkChars: 320,
     maxPredict: 120,
     numCtx: 1024,
-    temperature: 0.05,
+    temperature: 0.0,
     rerank: false,
     hint: "Respuesta breve con menos contexto y menor coste local.",
   },
   normal: {
     model: "gemma3:4b",
-    topK: 3,
-    maxChunkChars: 520,
-    maxPredict: 280,
-    numCtx: 2048,
-    temperature: 0.08,
+    topK: 4,
+    maxChunkChars: 640,
+    maxPredict: 420,
+    numCtx: 3072,
+    temperature: 0.0,
     rerank: false,
     hint: "Equilibrio entre precisión, fuentes y latencia.",
   },
   precise: {
     model: "gemma3:4b",
-    topK: 5,
-    maxChunkChars: 780,
-    maxPredict: 560,
-    numCtx: 3072,
-    temperature: 0.05,
-    rerank: false,
+    topK: 6,
+    maxChunkChars: 860,
+    maxPredict: 640,
+    numCtx: 4096,
+    temperature: 0.0,
+    rerank: true,
     hint: "Más contexto para comparaciones o preguntas legales.",
   },
   expert: {
     model: "gemma3:4b",
-    topK: 7,
-    maxChunkChars: 980,
-    maxPredict: 760,
-    numCtx: 4096,
-    temperature: 0.03,
-    rerank: false,
+    topK: 8,
+    maxChunkChars: 1100,
+    maxPredict: 900,
+    numCtx: 6144,
+    temperature: 0.0,
+    rerank: true,
     hint: "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
+  },
+  gemma4: {
+    model: "gemma4:e2b",
+    topK: 4,
+    maxChunkChars: 640,
+    maxPredict: 420,
+    numCtx: 4096,
+    temperature: 0.0,
+    rerank: true,
+    hint: "Perfil experimental Gemma 4 E2B; más pesado en disco, pero razonable para probar en 16 GB de RAM.",
   },
 };
 
@@ -82,6 +109,7 @@ function syncProfiles(profiles = {}) {
     normal: "Normal",
     precise: "Precisa",
     expert: "Técnica",
+    gemma4: "Gemma 4 E2B",
   };
   for (const [key, value] of Object.entries(profiles)) {
     PROFILE_PRESETS[key] = {
@@ -126,6 +154,8 @@ function applyTheme(theme) {
     "aria-label",
     isDark ? "Activar modo claro" : "Activar modo noche",
   );
+  const label = themeToggle.querySelector(".theme-toggle-label");
+  if (label) label.textContent = isDark ? "Día" : "Noche";
 }
 
 function initialTheme() {
@@ -159,6 +189,210 @@ function initialSidebarState() {
   if (window.innerWidth <= 768) return true; // always collapsed initially on mobile
   const saved = localStorage.getItem("rag-sidebar-collapsed");
   return saved === "true";
+}
+
+/* ── Persistent Chat History ───────────────────────────── */
+function newChatId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `chat-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function cleanStoredMessage(message) {
+  const role = message?.role === "assistant" ? "assistant" : "user";
+  const content = String(message?.content || "").slice(0, MAX_STORED_MESSAGE_CHARS);
+  if (!content.trim()) return null;
+  return {
+    role,
+    content,
+    contextual: message?.contextual === true,
+  };
+}
+
+function loadChatSessions() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CHAT_HISTORY_STORAGE_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, MAX_STORED_CHATS).map((session) => ({
+      id: String(session?.id || newChatId()),
+      title: String(session?.title || "Nueva conversación").slice(0, 72),
+      createdAt: Number(session?.createdAt) || Date.now(),
+      updatedAt: Number(session?.updatedAt) || Date.now(),
+      messages: Array.isArray(session?.messages)
+        ? session.messages.map(cleanStoredMessage).filter(Boolean).slice(-MAX_STORED_MESSAGES)
+        : [],
+    })).filter((session) => session.messages.length);
+  } catch (_) {
+    return [];
+  }
+}
+
+function persistChatSessions() {
+  chatSessions.sort((first, second) => second.updatedAt - first.updatedAt);
+  chatSessions = chatSessions.slice(0, MAX_STORED_CHATS);
+  try {
+    localStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(chatSessions));
+    if (activeChatId) {
+      localStorage.setItem(ACTIVE_CHAT_STORAGE_KEY, activeChatId);
+    } else {
+      localStorage.removeItem(ACTIVE_CHAT_STORAGE_KEY);
+    }
+  } catch (_) {
+    // The chat remains usable even when private mode or a full quota blocks storage.
+  }
+}
+
+function chatTitle(question) {
+  const clean = String(question || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= 46) return clean || "Nueva conversación";
+  return `${clean.slice(0, 45).trimEnd()}…`;
+}
+
+function historyDate(timestamp) {
+  const date = new Date(timestamp);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+}
+
+function renderChatHistory() {
+  if (!chatHistoryList) return;
+  chatHistoryList.replaceChildren();
+  if (!chatSessions.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = "Tus conversaciones aparecerán aquí y seguirán disponibles al volver.";
+    chatHistoryList.appendChild(empty);
+    return;
+  }
+
+  for (const session of chatSessions) {
+    const item = document.createElement("div");
+    item.className = `history-item${session.id === activeChatId ? " active" : ""}`;
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "history-open";
+    open.title = session.title;
+    open.addEventListener("click", () => openChatSession(session.id));
+
+    const title = document.createElement("span");
+    title.className = "history-title";
+    title.textContent = session.title;
+    const date = document.createElement("span");
+    date.className = "history-date";
+    date.textContent = historyDate(session.updatedAt);
+    open.append(title, date);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "history-delete";
+    remove.title = "Eliminar conversación";
+    remove.setAttribute("aria-label", `Eliminar ${session.title}`);
+    remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10l-.7 14H7.7L7 6Zm2.3 2 .45 10h4.5l.45-10H9.3ZM9 3h6l1 1h4v2H4V4h4l1-1Z"/></svg>';
+    remove.addEventListener("click", () => deleteChatSession(session.id));
+
+    item.append(open, remove);
+    chatHistoryList.appendChild(item);
+  }
+}
+
+function resetChatSurface() {
+  chatLog.replaceChildren();
+  conversationHistory = [];
+  sourceRail.replaceChildren();
+  if (sourceContainer) sourceContainer.style.display = "none";
+  const waterCounter = document.getElementById("waterCounter");
+  if (waterCounter) waterCounter.style.display = "none";
+  const waterCounterValue = document.getElementById("waterCounterValue");
+  if (waterCounterValue) waterCounterValue.textContent = "0 ml";
+  totalWaterSavedMl = 0;
+  retrievalLine.textContent = "Listo para consultar";
+  updateFloatingLayout();
+  checkChatState();
+}
+
+function contextualMessagesFor(session) {
+  const messages = session.messages
+    .filter((message) => message.contextual)
+    .map((message) => ({ role: message.role, content: message.content }));
+  while (messages.length && messages.at(-1).role !== "assistant") messages.pop();
+  return messages.slice(-12);
+}
+
+function openChatSession(sessionId) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  activeChatId = session.id;
+  resetChatSurface();
+  for (const message of session.messages) {
+    addMessage(message.role, message.content);
+  }
+  conversationHistory = contextualMessagesFor(session);
+  renderChatHistory();
+  persistChatSessions();
+  checkChatState();
+  scrollChatToBottom({ force: true });
+}
+
+function startNewChat() {
+  activeRequestController?.abort();
+  activeChatId = null;
+  resetChatSurface();
+  renderChatHistory();
+  persistChatSessions();
+  questionInput.focus();
+}
+
+function deleteChatSession(sessionId) {
+  chatSessions = chatSessions.filter((session) => session.id !== sessionId);
+  if (activeChatId === sessionId) {
+    activeChatId = null;
+    resetChatSurface();
+  }
+  renderChatHistory();
+  persistChatSessions();
+}
+
+function ensureChatSession(question) {
+  let session = chatSessions.find((item) => item.id === activeChatId);
+  if (!session) {
+    const now = Date.now();
+    session = {
+      id: newChatId(),
+      title: chatTitle(question),
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    chatSessions.unshift(session);
+    activeChatId = session.id;
+  }
+  return session;
+}
+
+function appendChatMessage(sessionId, role, content, { contextual = false } = {}) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  const clean = cleanStoredMessage({ role, content, contextual });
+  if (!session || !clean) return;
+  session.messages.push(clean);
+  session.messages = session.messages.slice(-MAX_STORED_MESSAGES);
+  session.updatedAt = Date.now();
+  persistChatSessions();
+  renderChatHistory();
+}
+
+function completeChatTurn(sessionId, answer, { contextual = true } = {}) {
+  const session = chatSessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  const pendingUser = [...session.messages].reverse().find(
+    (message) => message.role === "user" && !message.contextual,
+  );
+  if (pendingUser && contextual) pendingUser.contextual = true;
+  appendChatMessage(sessionId, "assistant", answer, { contextual });
 }
 
 /* ── Welcome Screen State ───────────────────────────────── */
@@ -237,7 +471,7 @@ function addMessage(role, text = "") {
   const body = document.createElement("div");
   body.className = "message-body markdown-body";
   if (role === "assistant" && typeof marked !== "undefined" && text) {
-    body.innerHTML = marked.parse(text);
+    renderMarkdown(body, text);
   } else {
     body.textContent = text;
   }
@@ -249,6 +483,26 @@ function addMessage(role, text = "") {
   scrollChatToBottom({ force: true });
   body.messageArticle = article;
   return body;
+}
+
+function renderMarkdown(target, markdown) {
+  if (typeof marked === "undefined") {
+    target.textContent = markdown;
+    return;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = marked.parse(markdown);
+  template.content.querySelectorAll("script, iframe, object, embed, style").forEach((node) => node.remove());
+  template.content.querySelectorAll("*").forEach((node) => {
+    for (const attribute of [...node.attributes]) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim().toLowerCase();
+      if (name.startsWith("on") || ((name === "href" || name === "src") && value.startsWith("javascript:"))) {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  });
+  target.replaceChildren(template.content.cloneNode(true));
 }
 
 function setThinking(body, text = "Pensando") {
@@ -263,6 +517,10 @@ function setThinking(body, text = "Pensando") {
   // Shimmer effect container
   const loader = document.createElement("div");
   loader.className = "shimmer-loader";
+  const label = document.createElement("div");
+  label.className = "thinking-label";
+  label.textContent = text;
+  loader.appendChild(label);
   for (let i = 0; i < 3; i++) {
     const line = document.createElement("div");
     line.className = "shimmer-line";
@@ -283,9 +541,80 @@ function clearThinking(body) {
   }
 }
 
+function compactConversationText(text, maxChars = 900) {
+  return String(text || "").replace(/\s+/g, " ").trim().slice(0, maxChars);
+}
+
+function recentConversationForPayload() {
+  return conversationHistory.slice(-6).map((message) => ({
+    role: message.role,
+    content: compactConversationText(message.content),
+  })).filter((message) => message.content);
+}
+
+function rememberConversation(question, answer) {
+  const cleanQuestion = compactConversationText(question);
+  const cleanAnswer = compactConversationText(answer);
+  if (!cleanQuestion || !cleanAnswer) return;
+  conversationHistory.push({ role: "user", content: cleanQuestion });
+  conversationHistory.push({ role: "assistant", content: cleanAnswer });
+  conversationHistory = conversationHistory.slice(-12);
+}
+
 function setBusy(isBusy) {
   sendButton.disabled = isBusy;
   questionInput.disabled = isBusy;
+  if (stopButton) stopButton.hidden = !isBusy;
+}
+
+function renderAnswerActions(body, answer) {
+  const contentWrap = body.closest(".message-content") || body.parentElement;
+  if (!contentWrap || contentWrap.querySelector(".answer-actions") || !answer.trim()) return;
+  const actions = document.createElement("div");
+  actions.className = "answer-actions";
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copiar";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(answer);
+      copy.textContent = "Copiado";
+      window.setTimeout(() => { copy.textContent = "Copiar"; }, 1400);
+    } catch (_) {
+      copy.textContent = "No se pudo copiar";
+    }
+  });
+
+  const sources = document.createElement("button");
+  sources.type = "button";
+  sources.textContent = "Ver evidencia";
+  sources.addEventListener("click", () => {
+    if (!sourceContainer) return;
+    sourceContainer.open = true;
+    sourceContainer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+  actions.append(copy, sources);
+  contentWrap.appendChild(actions);
+}
+
+function setUploadBusy(isBusy) {
+  if (uploadButton) uploadButton.disabled = isBusy;
+  if (documentInput) documentInput.disabled = isBusy;
+}
+
+function friendlyError(message) {
+  const text = String(message || "No se pudo completar la consulta.");
+  if (text.includes("Ollama no esta instalado") || text.includes("Ollama no está instalado")) {
+    return "El modelo local no está disponible. Inicia Ollama o revisa su configuración y vuelve a intentarlo.";
+  }
+  if (text.includes("No hay chunks indexados")) {
+    return "Todavía no hay documentos indexados. Carga el corpus antes de hacer una consulta normativa.";
+  }
+  if (text.includes("Qdrant no")) {
+    return "La base documental no está disponible ahora mismo. Inicia Qdrant o usa el índice SQLite.";
+  }
+  return text;
 }
 
 function renderApiResults(apiResults = []) {
@@ -573,10 +902,10 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   timing.textContent = timingParts.join(" · ");
   footer.appendChild(timing);
 
-  const sourceList = document.createElement("div");
+  const sourceList = document.createElement("details");
   sourceList.className = "answer-sources";
-  const sourceTitle = document.createElement("strong");
-  sourceTitle.textContent = "Fuentes";
+  const sourceTitle = document.createElement("summary");
+  sourceTitle.textContent = `Fuentes utilizadas (${contexts.length + apiResults.length})`;
   sourceList.appendChild(sourceTitle);
 
   if (!contexts.length && !apiResults.length) {
@@ -665,9 +994,10 @@ function renderStatus(data) {
     for (const source of sourceRows) {
       const row = document.createElement("div");
       row.className = "source-chip-compact";
+      const label = source.source_kind === "user" ? "Propio" : `${source.chunks} chunks`;
       row.innerHTML = `
         <strong>${source.source_file}</strong>
-        <span>${source.chunks} chunks</span>
+        <span>${label}</span>
       `;
       indexStats.appendChild(row);
     }
@@ -719,6 +1049,7 @@ function payloadFor(question) {
   const profile = activeProfile();
   return {
     question,
+    conversationHistory: recentConversationForPayload(),
     mode: modeSelect.value,
     responseProfile: profileSelect.value,
     source: sourceSelect.value,
@@ -734,7 +1065,13 @@ function payloadFor(question) {
 }
 
 function updateMeta(meta) {
-  const source = meta.source_preference || "auto";
+  const sourceLabels = {
+    user: "documentos subidos",
+    rules: "reglas",
+    cba: "CBA",
+    "rules+cba": "reglas+CBA",
+  };
+  const source = sourceLabels[meta.source_preference] || meta.source_preference || "auto";
   const model = meta.model ? ` · ${meta.model}` : "";
   const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
   const retrieval = meta.retrieval_seconds != null ? ` · búsqueda ${formatDuration(meta.retrieval_seconds)}` : "";
@@ -742,8 +1079,67 @@ function updateMeta(meta) {
   renderSources(meta.contexts ?? [], meta.api_results ?? []);
 }
 
+async function uploadDocument() {
+  const files = [...(documentInput?.files ?? [])];
+  if (!files.length) {
+    if (uploadStatus) uploadStatus.textContent = "Selecciona PDF, TXT, Markdown o DOCX.";
+    return;
+  }
+
+  const formData = new FormData();
+  const isBatch = files.length > 1;
+  for (const file of files) {
+    formData.append(isBatch ? "files" : "file", file);
+  }
+  formData.append("embedding_model", embeddingInput.value.trim() || "google:auto-free");
+  setUploadBusy(true);
+  if (uploadStatus) {
+    uploadStatus.textContent = `Indexando ${files.length} archivo${files.length === 1 ? "" : "s"} en Qdrant...`;
+  }
+
+  try {
+    const response = await fetch(
+      isBatch ? "/api/documents/upload-batch" : "/api/documents/upload",
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || "No se pudieron subir los documentos.");
+    }
+    if (uploadStatus) {
+      if (isBatch) {
+        const indexed = data.indexed ?? 0;
+        const unchanged = data.unchanged ?? 0;
+        const failed = data.failed ?? 0;
+        const errorNames = (data.errors ?? []).map((item) => item.filename).join(", ");
+        const unchangedText = unchanged ? `; ${unchanged} sin cambios` : "";
+        const errorText = failed ? `; ${failed} con error (${errorNames})` : "";
+        uploadStatus.textContent = `${indexed} archivo(s) disponibles${unchangedText}${errorText}.`;
+      } else {
+        const doc = data.document || {};
+        uploadStatus.textContent = doc.unchanged
+          ? `${doc.filename || files[0].name}: ya estaba indexado; no se recalcularon embeddings.`
+          : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados.`;
+      }
+    }
+    sourceSelect.value = "user";
+    if (documentInput) documentInput.value = "";
+    await loadStatus();
+  } catch (error) {
+    if (uploadStatus) uploadStatus.textContent = error.message;
+  } finally {
+    setUploadBusy(false);
+  }
+}
+
 async function ask(question) {
   isStreaming = true;
+  const requestSession = ensureChatSession(question);
+  const requestChatId = requestSession.id;
+  appendChatMessage(requestChatId, "user", question);
   addMessage("user", question);
   const assistantBody = addMessage("assistant", "");
   setThinking(assistantBody);
@@ -751,12 +1147,15 @@ async function ask(question) {
   if (sourceContainer) sourceContainer.style.display = "none";
   updateFloatingLayout();
   setBusy(true);
+  activeRequestController = new AbortController();
+  let responseStored = false;
 
   try {
     const response = await fetch("/api/ask-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payloadFor(question)),
+      signal: activeRequestController.signal,
     });
     if (!response.body) {
       throw new Error("Respuesta sin streaming.");
@@ -767,6 +1166,7 @@ async function ask(question) {
     let buffer = "";
     let answer = "";
     let currentMeta = { contexts: [], api_results: [] };
+    let requestFailed = false;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -778,7 +1178,10 @@ async function ask(question) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "meta") {
+        if (event.type === "progress") {
+          setThinking(assistantBody, event.message || "Preparando la respuesta");
+          retrievalLine.textContent = event.message || "Procesando consulta";
+        } else if (event.type === "meta") {
           currentMeta = event;
           updateMeta(event);
           if (event.mode === "context") {
@@ -789,15 +1192,19 @@ async function ask(question) {
           answer += event.token;
           clearThinking(assistantBody);
           if (typeof marked !== "undefined") {
-            assistantBody.innerHTML = marked.parse(answer);
+            renderMarkdown(assistantBody, answer);
           } else {
             assistantBody.textContent = answer;
           }
           scrollChatToBottom();
         } else if (event.type === "error") {
+          requestFailed = true;
           clearThinking(assistantBody);
-          assistantBody.parentElement.classList.add("error");
-          assistantBody.textContent = event.message;
+          retrievalLine.textContent = "Consulta no completada";
+          assistantBody.messageArticle?.classList.add("error");
+          assistantBody.textContent = friendlyError(event.message);
+          completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+          responseStored = true;
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
@@ -806,12 +1213,22 @@ async function ask(question) {
           );
         } else if (event.type === "done") {
           clearThinking(assistantBody);
+          renderAnswerActions(assistantBody, answer);
           renderAnswerFooter(
             assistantBody,
             currentMeta.contexts ?? [],
             event,
             currentMeta.api_results ?? [],
           );
+          const canUseAsContext = !requestFailed && event.generation_seconds !== 0 && modeSelect.value !== "context";
+          if (!responseStored) {
+            const storedAnswer = answer.trim() || assistantBody.textContent.trim() || "Sin respuesta.";
+            completeChatTurn(requestChatId, storedAnswer, { contextual: canUseAsContext });
+            responseStored = true;
+          }
+          if (canUseAsContext && activeChatId === requestChatId) {
+            rememberConversation(question, answer);
+          }
         }
       }
     }
@@ -819,16 +1236,35 @@ async function ask(question) {
     if (!assistantBody.textContent.trim()) {
       assistantBody.textContent = "Sin respuesta.";
     }
+    if (!responseStored) {
+      completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+      responseStored = true;
+    }
   } catch (error) {
     clearThinking(assistantBody);
-    assistantBody.parentElement.classList.add("error");
-    assistantBody.textContent = error.message;
+    if (error.name === "AbortError") {
+      assistantBody.textContent = "He detenido la consulta.";
+      retrievalLine.textContent = "Consulta detenida";
+    } else {
+      assistantBody.messageArticle?.classList.add("error");
+      assistantBody.textContent = friendlyError(error.message);
+      retrievalLine.textContent = "Consulta no completada";
+    }
+    if (!responseStored) {
+      completeChatTurn(requestChatId, assistantBody.textContent, { contextual: false });
+      responseStored = true;
+    }
   } finally {
     isStreaming = false;
+    activeRequestController = null;
     updateFloatingLayout();
     setBusy(false);
     questionInput.focus();
   }
+}
+
+if (stopButton) {
+  stopButton.addEventListener("click", () => activeRequestController?.abort());
 }
 
 /* ── Events Handlers ────────────────────────────────────── */
@@ -852,18 +1288,16 @@ questionInput.addEventListener("input", () => {
 });
 
 clearButton.addEventListener("click", () => {
-  chatLog.replaceChildren();
-  sourceRail.replaceChildren();
-  if (sourceContainer) sourceContainer.style.display = "none";
-  const waterCounter = document.getElementById("waterCounter");
-  if (waterCounter) waterCounter.style.display = "none";
-  const waterCounterValue = document.getElementById("waterCounterValue");
-  if (waterCounterValue) waterCounterValue.textContent = "0 ml";
-  totalWaterSavedMl = 0;
-  retrievalLine.textContent = "Sesión local";
-  updateFloatingLayout();
-  checkChatState();
+  if (activeChatId) {
+    deleteChatSession(activeChatId);
+  } else {
+    resetChatSurface();
+  }
 });
+
+if (newChatButton) {
+  newChatButton.addEventListener("click", startNewChat);
+}
 
 profileSelect.addEventListener("change", () => {
   applyProfile();
@@ -874,6 +1308,13 @@ themeToggle.addEventListener("click", () => {
   localStorage.setItem("rag-theme", nextTheme);
   applyTheme(nextTheme);
 });
+
+if (uploadForm) {
+  uploadForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    uploadDocument();
+  });
+}
 
 // Sidebar Toggle Click
 if (sidebarToggle) {
@@ -944,9 +1385,18 @@ if (sourceContainer && "ResizeObserver" in window) {
 }
 
 /* ── Initializations ────────────────────────────────────── */
+chatSessions = loadChatSessions();
 applyTheme(initialTheme());
 applySidebarState(initialSidebarState());
-checkChatState();
+const storedActiveChatId = localStorage.getItem(ACTIVE_CHAT_STORAGE_KEY);
+const initialChat = chatSessions.find((session) => session.id === storedActiveChatId)
+  || chatSessions[0];
+if (initialChat) {
+  openChatSession(initialChat.id);
+} else {
+  renderChatHistory();
+  checkChatState();
+}
 applyProfile();
 loadStatus();
 loadModels();

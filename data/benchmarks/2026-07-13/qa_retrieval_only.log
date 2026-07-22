@@ -1,0 +1,6 @@
+OK salary_cap_definition (2.16s) CBA_removed.pdf:8-9, CBA_removed.pdf:176-176, CBA_removed.pdf:179-180
+OK luxury_tax_vs_salary_cap (1.24s) CBA_removed.pdf:181-182, CBA_removed.pdf:188-188, CBA_removed.pdf:178-178, CBA_removed.pdf:193-193, CBA_removed.pdf:185-185
+OK traveling_rule (0.78s) Official-2025-26-NBA-Playing-Rules_removed.pdf:11-11, Official-2025-26-NBA-Playing-Rules_removed.pdf:29-29, Official-2025-26-NBA-Playing-Rules_removed.pdf:13-13
+OK current_cba (0.77s) CBA_removed.pdf:1-1, CBA_removed.pdf:229-229, CBA_removed.pdf:36-36
+
+Resultado QA: 4/4 casos OK en 4.95s

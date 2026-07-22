@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
+import zipfile
 from functools import lru_cache
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .config import DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE
 from .models import ChunkUnit
+
+MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
 
 
 @lru_cache(maxsize=8)
@@ -18,21 +23,77 @@ def pdf_to_pages_cached(pdf_path_str: str) -> tuple[str, ...]:
 
 def pdf_to_pages(pdf_path: Path) -> list[str]:
     import os
-    import shutil
     pdftotext_path = os.getenv("PDFTOTEXT_BIN") or "pdftotext"
-    if pdftotext_path == "pdftotext" and not shutil.which("pdftotext"):
-        return []
+    resolved_bin = shutil.which(pdftotext_path) or (pdftotext_path if os.path.exists(pdftotext_path) else None)
+    if resolved_bin:
+        try:
+            command = [resolved_bin, "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
+            result = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
+            raw_text = result.stdout or ""
+            pages = raw_text.split("\f")
+        except Exception:
+            pages = []
+    else:
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError(
+                "Para leer PDF instala Poppler (pdftotext) o la dependencia pypdf."
+            ) from exc
+        pages = [(page.extract_text() or "") for page in PdfReader(str(pdf_path)).pages]
+    return [normalize_text(page) for page in pages if normalize_text(page)]
+
+
+def text_file_to_pages(path: Path) -> list[str]:
+    raw = path.read_bytes()
     try:
-        command = [pdftotext_path, "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
-        # Forzar decodificación en UTF-8 para evitar errores de página de códigos en Windows (cp1252)
-        result = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
-        raw_text = result.stdout
-        if raw_text is None:
-            return []
-        pages = raw_text.split("\f")
-        return [normalize_text(page) for page in pages if normalize_text(page)]
-    except Exception:
-        return []
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    pages = [normalize_text(part) for part in text.split("\f")]
+    return [page for page in pages if page]
+
+
+def docx_to_pages(path: Path) -> list[str]:
+    """Extrae texto DOCX sin depender de Microsoft Word ni python-docx."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > MAX_DOCX_XML_BYTES:
+                raise RuntimeError("El contenido XML del DOCX es demasiado grande.")
+            xml = archive.read(info)
+            if len(xml) > MAX_DOCX_XML_BYTES:
+                raise RuntimeError("El contenido XML del DOCX es demasiado grande.")
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise RuntimeError("El archivo DOCX no es valido o esta corrupto.") from exc
+
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise RuntimeError("No se pudo interpretar el contenido del DOCX.") from exc
+
+    namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    paragraphs: list[str] = []
+    for paragraph in root.iter(f"{namespace}p"):
+        text = "".join(
+            node.text or ""
+            for node in paragraph.iter(f"{namespace}t")
+        ).strip()
+        if text:
+            paragraphs.append(text)
+    normalized = normalize_text("\n\n".join(paragraphs))
+    return [normalized] if normalized else []
+
+
+def document_to_pages(path: Path) -> list[str]:
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        return pdf_to_pages(path)
+    if suffix in {".txt", ".md", ".markdown"}:
+        return text_file_to_pages(path)
+    if suffix == ".docx":
+        return docx_to_pages(path)
+    raise RuntimeError("Formato no soportado. Usa PDF, TXT, Markdown o DOCX.")
 
 
 def normalize_text(text: str) -> str:
@@ -226,6 +287,14 @@ def structured_chunk_units(source_file: str, pages: list[str]) -> list[ChunkUnit
 
 def classify_structural_heading(source_file: str, line: str) -> str | None:
     source = source_file.lower()
+    markdown_heading = re.match(r"^(#{1,6})\s+\S", line)
+    if markdown_heading:
+        level = len(markdown_heading.group(1))
+        if level <= 2:
+            return "major"
+        if level <= 4:
+            return "section"
+        return "subsection"
     if re.match(r"^RULE NO\.\s*\d+[A-Z]?[—-]", line, flags=re.IGNORECASE):
         return "major"
     if re.match(r"^Section\s+[IVXLCDM]+[—-]", line, flags=re.IGNORECASE):
@@ -345,4 +414,3 @@ def split_long_text(text: str, chunk_size: int, overlap: int) -> list[str]:
             next_start = end
         start = next_start
     return [chunk for chunk in chunks if chunk]
-

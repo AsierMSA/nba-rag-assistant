@@ -17,6 +17,8 @@ ingesta, recuperación, generación, herramientas NBA y frontend.
 - Embeddings con `google:auto-free` por defecto, usando Gemini free tier si hay
   `GEMINI_API_KEY`, con fallback local a modelos de Ollama.
 - Backend vectorial Qdrant recomendado y SQLite como respaldo simple.
+- Subida incremental de documentos propios a Qdrant en PDF, TXT, Markdown y
+  DOCX, con lotes, deduplicacion por contenido y reemplazo seguro de versiones.
 - Recuperación híbrida: vectorial más SQLite FTS5, fusionada con Reciprocal Rank
   Fusion.
 - MMR para diversidad de contexto, rerank LLM opcional y reranker especializado
@@ -68,6 +70,7 @@ Respuesta con fuentes, datos actuales e impacto estimado
 ```text
 nba-rag-assistant/
 ├── README.md
+├── ENTREGA.md
 ├── requirements.txt
 ├── docker-compose.yml
 ├── Dockerfile.api
@@ -90,7 +93,11 @@ nba-rag-assistant/
 │   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
 │   └── tfm/
 │       ├── EXPLICACION_TFM.md
+│       ├── README.md
+│       ├── evaluacion_rag.md
 │       ├── guia_presentacion_tfm.md
+│       ├── mejoras_futuras.md
+│       ├── plantilla_memoria.md
 │       └── speech.txt
 ├── scripts/
 │   ├── ask_docs.py
@@ -159,7 +166,10 @@ Notas de carpetas:
 - Docker y Docker Compose para el despliegue reproducible.
 - Ollama en `http://127.0.0.1:11434`.
 - Modelos de chat recomendados en Ollama:
-  `qwen2.5:3b-instruct`, `qwen2.5:1.5b`, `gemma3:4b`.
+  `qwen2.5:3b-instruct`, `gemma3:1b`, `gemma3:4b` y `gemma4:e2b`.
+  `gemma3:4b` es el equilibrio recomendado para el perfil normal y `gemma3:1b`
+  queda como alternativa rápida y ligera. `gemma4:e2b` queda como perfil
+  experimental para comparar Gemma 4 en equipos con 16 GB de RAM.
 - Modelo de embeddings local opcional:
   `bge-m3`, `mxbai-embed-large`, `snowflake-arctic-embed` o `nomic-embed-text`.
 - `GEMINI_API_KEY` para embeddings remotos de Gemini, recomendado por calidad y
@@ -178,8 +188,9 @@ Modelos Ollama sugeridos:
 
 ```bash
 ollama pull qwen2.5:3b-instruct
-ollama pull qwen2.5:1.5b
+ollama pull gemma3:1b
 ollama pull gemma3:4b
+ollama pull gemma4:e2b
 ollama pull nomic-embed-text
 ```
 
@@ -198,10 +209,10 @@ Configura variables:
 cp config/env.example .env
 ```
 
-Edita `.env` al menos con:
+Edita `.env` al menos con (la clave puede quedar vacia para usar Ollama):
 
 ```env
-GEMINI_API_KEY=tu_api_key_de_gemini
+GEMINI_API_KEY=
 RAG_VECTOR_BACKEND=qdrant
 QDRANT_URL=http://127.0.0.1:6333
 QDRANT_COLLECTION=nba_chunks
@@ -242,8 +253,9 @@ Y descarga modelos dentro del contenedor:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
-docker compose exec ollama ollama pull qwen2.5:1.5b
+docker compose exec ollama ollama pull gemma3:1b
 docker compose exec ollama ollama pull gemma3:4b
+docker compose exec ollama ollama pull gemma4:e2b
 ```
 
 Indexar PDFs en el Qdrant de Compose:
@@ -255,6 +267,26 @@ docker compose run --rm api python scripts/ingest_docs.py --vector-backend qdran
 Compose monta `./data`, `./docs` y `./.env`. Dentro de Docker, evita usar
 `OLLAMA_HOST=http://127.0.0.1:11434` porque apuntaría al propio contenedor.
 Usa `DOCKER_OLLAMA_HOST` para sobrescribir el host de Ollama.
+
+### Fedora (Podman + SELinux)
+
+En Fedora puedes levantar el stack completo, incluido Ollama, con el script de
+arranque preparado para Podman:
+
+```bash
+sudo dnf install podman podman-compose git
+chmod +x scripts/fedora_up.sh
+./scripts/fedora_up.sh
+```
+
+El script crea `.env` si falta, construye los contenedores, descarga
+`nomic-embed-text` y `gemma3:4b`, indexa los PDF y deja la interfaz en
+`http://localhost:8080`. Los bind mounts usan la etiqueta `Z`, necesaria con
+SELinux en modo enforcing. Para parar el stack:
+
+```bash
+podman compose --profile ollama down
+```
 
 ## Arranque local sin Docker
 
@@ -398,7 +430,10 @@ Modelo, perfil y streaming:
 
 ```bash
 python scripts/ask_docs.py "Explica first apron y second apron" --model gemma3:4b
+python scripts/ask_docs.py "Que es traveling?" --model gemma3:1b
+python scripts/ask_docs.py "Compara salary cap, first apron y second apron" --model gemma4:e2b
 python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --profile precise
+python scripts/ask_docs.py "Que dice Article VII sobre Salary Cap?" --profile gemma4
 python scripts/ask_docs.py "Que es traveling?" --no-stream
 ```
 
@@ -418,6 +453,7 @@ Perfiles disponibles:
 - `precise`: más contexto para comparaciones o preguntas legales.
 - `expert`: más contexto y tono técnico para salary cap, aprons, excepciones,
   RFA, Bird rights o reglas por secciones.
+- `gemma4`: perfil experimental con `gemma4:e2b` para comparar Gemma 4 local.
 
 ## UI web
 
@@ -426,16 +462,49 @@ La UI está en `web/` y habla con `/api/ask-stream`. Permite:
 - modo respuesta;
 - modo solo fuentes;
 - comparación reglas/CBA;
-- selección de fuente `auto`, `rules` o `cba`;
+- selección de fuente `auto`, `rules`, `cba` o documentos subidos;
 - selección de modelo de chat y embeddings;
 - control de `top-k` y tamaño de contexto;
 - activación de rerank LLM;
 - perfiles de respuesta;
+- historial persistente de hasta 20 conversaciones, con reapertura y borrado;
 - streaming de tokens;
 - panel de fuentes recuperadas;
 - estado de índice y Qdrant;
 - diagnóstico de aceleración local;
 - contador de impacto ambiental estimado.
+
+El historial se guarda exclusivamente en `localStorage` del navegador. Cada
+conversacion conserva hasta 24 mensajes y se restaura al volver a abrir la UI;
+no se envia a un servidor adicional ni se mezcla con el indice documental. Los
+turnos fallidos se muestran en el historial, pero no se reutilizan como contexto
+para preguntas posteriores.
+
+### Documentos propios y escalabilidad
+
+La UI permite seleccionar hasta 10 archivos por lote. Cada archivo se lee en
+bloques de 1 MB con un limite individual de 15 MB, por lo que la API no necesita
+cargar el fichero completo en memoria. Los formatos admitidos son PDF, TXT,
+Markdown y DOCX; este ultimo se procesa localmente sin depender de Microsoft
+Word.
+
+El flujo de indexado protege el corpus ya funcional:
+
+1. Guarda la subida en un area temporal y calcula SHA-256 durante el streaming.
+2. Si la misma version, modelo de embedding y configuracion de chunking ya estan
+   en Qdrant, evita recalcular embeddings.
+3. Genera y confirma todos los puntos de la nueva version con IDs versionados.
+4. Solo despues elimina los puntos de versiones anteriores del mismo archivo.
+5. Conserva sin cambios los IDs historicos del CBA y el reglamento NBA.
+
+Los documentos propios usan un prompt documental de dominio abierto. No se les
+aplican supuestos, sinonimos ni instrucciones especificas de NBA/CBA. Qdrant
+devuelve tambien los vectores de los candidatos para que MMR diversifique de
+verdad los fragmentos elegidos cuando hay varios documentos.
+
+La copia local se guarda en `data/uploads/`, excluida de Git para evitar publicar
+documentos privados por accidente. El diseño se detalla en
+`docs/tfm/escalabilidad_documental.md`.
 
 Ejemplos de preguntas:
 
@@ -466,9 +535,14 @@ Endpoints:
 
 - `GET /`: UI web.
 - `GET /index.html`: UI web.
+- `GET /api/health`: comprobación ligera de vida para Docker y monitorización;
+  no depende de Qdrant ni de Ollama.
 - `GET /api/status`: estado del índice, backend vectorial, Qdrant, runtime
   Ollama, aceleración e impacto.
 - `GET /api/models`: modelos detectados, sugeridos y perfiles.
+- `POST /api/documents/upload`: subida compatible de un documento.
+- `POST /api/documents/upload-batch`: indexado secuencial de hasta 10 documentos,
+  con resultados y errores independientes por archivo.
 - `POST /api/ask-stream`: respuesta streaming en NDJSON.
 
 Payload principal de `POST /api/ask-stream`:
@@ -596,6 +670,24 @@ Retrieval documental:
 ```bash
 python scripts/evaluate_retrieval.py
 python scripts/evaluate_retrieval.py --vector-backend qdrant --request-delay 1
+python scripts/evaluate_retrieval.py --vector-backend qdrant --compare-fts \
+  --json-out data/benchmark_retrieval.json \
+  --markdown-out data/benchmark_retrieval.md
+```
+
+El benchmark valida el esquema de casos, calcula `Hit@k`, `Precision@k`,
+`Context Recall`, `MRR` y `nDCG` con relevancia graduada, muestra latencias
+media/p50/p95, agrega resultados por dificultad y etiqueta, e incluye intervalos
+bootstrap del 95 %. `--compare-fts` ejecuta una comparación pareada contra la
+baseline lexical FTS5. Los informes JSON y Markdown registran la configuración
+exacta y el resultado de cada consulta.
+
+Para estudios de ablación se pueden desactivar componentes por separado:
+
+```bash
+python scripts/evaluate_retrieval.py --vector-backend qdrant --no-hybrid
+python scripts/evaluate_retrieval.py --vector-backend qdrant --no-mmr
+python scripts/evaluate_retrieval.py --vector-backend qdrant --mmr-lambda 0.5 --rrf-k 30
 ```
 
 QA completo, con respuesta generada y validación de citas:
@@ -604,6 +696,12 @@ QA completo, con respuesta generada y validación de citas:
 python scripts/evaluate_answers.py
 python scripts/evaluate_answers.py --retrieval-only
 python scripts/evaluate_answers.py --profile precise --model gemma3:4b
+```
+
+Repetibilidad/determinismo observado del RAG:
+
+```bash
+python scripts/evaluate_determinism.py --vector-backend qdrant --profile precise --model gemma3:4b --runs 3
 ```
 
 Planner NBA:
@@ -616,7 +714,8 @@ python scripts/evaluate_nba_planner.py --json-out data/nba_planner_report.json
 
 Casos de evaluación:
 
-- `config/retrieval_eval.json`: fuente y términos esperados en chunks.
+- `config/retrieval_eval.json`: fuente y términos esperados, dificultad y
+  etiquetas. Incluye consultas directas, paráfrasis, bilingües y adversariales.
 - `config/qa_eval.json`: fuente, páginas, términos esperados, términos
   prohibidos y citas.
 - `config/nba_planner_eval.json`: intent, equipo, jugador, ronda, conferencia,
@@ -745,6 +844,17 @@ python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 ```
 
 ## Notas para el TFM
+
+El punto de entrada es `docs/tfm/README.md` y el borrador estructural de la
+memoria está en `docs/tfm/plantilla_memoria.md`. La lista de comprobaciones antes
+de empaquetar o defender el proyecto está en `ENTREGA.md`.
+
+La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
+de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura
+de ingesta versionada se detalla en `docs/tfm/escalabilidad_documental.md` y las
+metricas historicas en `docs/tfm/evaluacion_rag.md`. El criterio para separar
+NBA Stats, preguntas documentales y consultas mixtas se documenta en
+`docs/tfm/inteligencia_enrutado_nba.md`.
 
 Puntos fuertes para explicar:
 

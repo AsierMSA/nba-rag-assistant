@@ -22,6 +22,7 @@ class NbaQueryPlan:
     player_id: int | None = None
     player_name: str | None = None
     conference: str | None = None
+    division: str | None = None
     playoff_round: str | None = None
     stat: str | None = None
     season: str | None = None
@@ -35,6 +36,7 @@ class NbaQueryPlan:
             str(self.team_id or ""),
             str(self.player_id or ""),
             self.conference or "",
+            self.division or "",
             self.playoff_round or "",
             self.stat or "",
             self.season or "",
@@ -80,13 +82,21 @@ def intent_terms(intent: str) -> tuple[str, ...]:
 
 def has_any(text: str, terms: tuple[str, ...]) -> bool:
     lowered = normalize_query(text)
-    return any(normalize_query(term) in lowered for term in terms)
+    return any(contains_term(lowered, term) for term in terms)
+
+
+def contains_term(normalized_text: str, term: str) -> bool:
+    """Busca aliases completos sin confundir fragmentos como ``ast`` en ``hasta``."""
+    normalized_term = normalize_query(term)
+    if not normalized_term:
+        return False
+    return bool(re.search(rf"(?<!\w){re.escape(normalized_term)}(?!\w)", normalized_text))
 
 
 def find_conference(text: str) -> str | None:
     lowered = normalize_query(text)
     for conference, aliases in load_nba_semantics().get("conferences", {}).items():
-        if any(normalize_query(alias) in lowered for alias in aliases):
+        if any(contains_term(lowered, alias) for alias in aliases):
             return str(conference)
     return None
 
@@ -94,7 +104,7 @@ def find_conference(text: str) -> str | None:
 def find_division(text: str) -> str | None:
     lowered = normalize_query(text)
     for division, aliases in load_nba_semantics().get("divisions", {}).items():
-        if any(normalize_query(alias) in lowered for alias in aliases):
+        if any(contains_term(lowered, alias) for alias in aliases):
             return str(division)
     return None
 
@@ -124,7 +134,7 @@ def has_live_intent(text: str) -> bool:
 def find_stat(text: str) -> str | None:
     lowered = normalize_query(text)
     for stat, aliases in load_nba_semantics().get("stat_aliases", {}).items():
-        if any(normalize_query(alias) in lowered for alias in aliases):
+        if any(contains_term(lowered, alias) for alias in aliases):
             return str(stat)
     return None
 
@@ -228,12 +238,25 @@ def normalize_playoff_round_label(label: str) -> str:
 
 
 def question_date(text: str, today: date | None = None) -> date:
+    return parse_question_date(text, today=today) or (today or date.today())
+
+
+def parse_question_date(text: str, today: date | None = None) -> date | None:
+    """Extrae fechas expresas sin convertir una fecha invalida en hoy silenciosamente."""
     lowered = normalize_query(text)
     today = today or date.today()
-    if "ayer" in lowered:
+    if any(contains_term(lowered, term) for term in ("ayer", "yesterday")):
         return today - timedelta(days=1)
-    if "manana" in lowered:
+    if any(contains_term(lowered, term) for term in ("manana", "tomorrow")):
         return today + timedelta(days=1)
+    if any(contains_term(lowered, term) for term in ("hoy", "today", "tonight")):
+        return today
+    iso_match = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", lowered)
+    if iso_match:
+        try:
+            return date(*(int(value) for value in iso_match.groups()))
+        except ValueError:
+            return None
     match = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b", lowered)
     if match:
         first = int(match.group(1))
@@ -241,19 +264,19 @@ def question_date(text: str, today: date | None = None) -> date:
         year = int(match.group(3)) if match.group(3) else today.year
         if year < 100:
             year += 2000
-        day, month = (first, second) if first > 12 else (second, first)
+        day, month = (second, first) if second > 12 and first <= 12 else (first, second)
         try:
             return date(year, month, day)
         except ValueError:
-            return today
-    return today
+            return None
+    return None
 
 
 def has_date_reference(text: str) -> bool:
     lowered = normalize_query(text)
     return (
-        any(term in lowered for term in ("hoy", "ayer", "manana"))
-        or bool(re.search(r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b", lowered))
+        any(contains_term(lowered, term) for term in ("hoy", "ayer", "manana", "today", "tomorrow", "yesterday", "tonight"))
+        or bool(re.search(r"\b(?:20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b", lowered))
     )
 
 
@@ -263,7 +286,7 @@ def plan_nba_query(
     player: dict[str, Any] | None = None,
 ) -> NbaQueryPlan | None:
     lowered = normalize_query(question)
-    if not has_any(question, semantic_terms("live_terms")):
+    if not (has_any(question, semantic_terms("live_terms")) or has_live_intent(question)):
         return None
     if has_any(question, semantic_terms("policy_terms")) and not has_live_intent(question):
         return None
@@ -273,10 +296,13 @@ def plan_nba_query(
     player_id = int(player["id"]) if player and player.get("id") is not None else None
     player_name = str(player.get("full_name") or "") if player else None
     conference = find_conference(question)
+    division = find_division(question)
     playoff_round = find_playoff_round(question)
     stat = find_stat(question)
     season = find_season(question)
     rank = find_rank(question)
+    date_referenced = has_date_reference(question)
+    target_date = parse_question_date(question) if date_referenced else None
 
     if has_any(question, intent_terms("champion")):
         return NbaQueryPlan(
@@ -347,6 +373,7 @@ def plan_nba_query(
             team_id=team_id,
             team_name=team_name,
             conference=conference,
+            division=division,
             season=season,
             rank=rank,
             reason="standings_terms",
@@ -360,22 +387,27 @@ def plan_nba_query(
             season=season,
             reason="team_record_terms",
         )
-    if team and has_any(question, intent_terms("schedule")):
+    if has_any(question, intent_terms("schedule")):
+        if date_referenced and target_date is None:
+            return None
         return NbaQueryPlan(
             intent="schedule",
             confidence=0.86,
             team_id=team_id,
             team_name=team_name,
-            target_date=question_date(question) if has_date_reference(question) else None,
+            season=season,
+            target_date=target_date,
             reason="schedule_terms",
         )
     if has_any(question, intent_terms("scoreboard")) and has_date_reference(question):
+        if target_date is None:
+            return None
         return NbaQueryPlan(
             intent="scoreboard",
             confidence=0.86,
             team_id=team_id,
             team_name=team_name,
-            target_date=question_date(question),
+            target_date=target_date,
             reason="scoreboard_date_terms",
         )
     if team and has_any(question, intent_terms("recent_games")):
@@ -386,7 +418,7 @@ def plan_nba_query(
             team_name=team_name,
             reason="recent_games_terms",
         )
-    if has_any(question, intent_terms("roster")) or has_any(question, intent_terms("position_roster")):
+    if team and (has_any(question, intent_terms("roster")) or has_any(question, intent_terms("position_roster"))):
         return NbaQueryPlan(
             intent="roster",
             confidence=0.8,
@@ -394,7 +426,7 @@ def plan_nba_query(
             team_name=team_name,
             reason="roster_terms",
         )
-    if player:
+    if player and has_any(question, intent_terms("player_stats")):
         return NbaQueryPlan(
             intent="player_stats",
             confidence=0.68,
@@ -404,7 +436,7 @@ def plan_nba_query(
             season=season,
             reason="recognized_player_fallback",
         )
-    if team:
+    if team and has_any(question, intent_terms("team_stats")):
         return NbaQueryPlan(
             intent="team_stats",
             confidence=0.64,
@@ -416,7 +448,7 @@ def plan_nba_query(
         return NbaQueryPlan(
             intent="scoreboard",
             confidence=0.7,
-            target_date=question_date(question),
+            target_date=parse_question_date(question) or date.today(),
             reason="scoreboard_terms",
         )
     return None
