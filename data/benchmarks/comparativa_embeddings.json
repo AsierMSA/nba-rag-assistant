@@ -1,0 +1,1437 @@
+{
+  "timestamp": "2026-07-22T10:56:38Z",
+  "configuration": {
+    "local_model": "nomic-embed-text",
+    "google_model": "bge-m3",
+    "vector_backend": "sqlite",
+    "pure_vector": false,
+    "seed": 42
+  },
+  "summary": {
+    "local": {
+      "metrics": {
+        "hit": 0.8076923076923077,
+        "precision_at_k": 0.6314102564102565,
+        "context_recall": 0.75,
+        "mrr": 0.7403846153846154,
+        "ndcg": 0.7316943073878269,
+        "source_hit": 1.0
+      },
+      "confidence_intervals_95": {
+        "hit": {
+          "low": 0.6538461538461539,
+          "high": 0.9615384615384616
+        },
+        "precision_at_k": {
+          "low": 0.47756410256410253,
+          "high": 0.7788461538461539
+        },
+        "context_recall": {
+          "low": 0.5961538461538461,
+          "high": 0.9038461538461539
+        },
+        "mrr": {
+          "low": 0.5769230769230769,
+          "high": 0.8846153846153846
+        },
+        "ndcg": {
+          "low": 0.5779003356570371,
+          "high": 0.8654320934657439
+        },
+        "source_hit": {
+          "low": 1.0,
+          "high": 1.0
+        }
+      },
+      "latency_total": {
+        "mean": 2.2296879230771784,
+        "p50": 2.2866822500000126,
+        "p95": 3.5599614749994544
+      },
+      "latency_embed": {
+        "mean": 0.13523227692306905
+      }
+    },
+    "google": {
+      "metrics": {
+        "hit": 0.0,
+        "precision_at_k": 0.0,
+        "context_recall": 0.0,
+        "mrr": 0.0,
+        "ndcg": 0.0,
+        "source_hit": 0.0
+      },
+      "confidence_intervals_95": {
+        "hit": {
+          "low": 0.0,
+          "high": 0.0
+        },
+        "precision_at_k": {
+          "low": 0.0,
+          "high": 0.0
+        },
+        "context_recall": {
+          "low": 0.0,
+          "high": 0.0
+        },
+        "mrr": {
+          "low": 0.0,
+          "high": 0.0
+        },
+        "ndcg": {
+          "low": 0.0,
+          "high": 0.0
+        },
+        "source_hit": {
+          "low": 0.0,
+          "high": 0.0
+        }
+      },
+      "latency_total": {
+        "mean": 0.03441239615368921,
+        "p50": 0.030413700000281096,
+        "p95": 0.07868462499936868
+      },
+      "latency_embed": {
+        "mean": 0.3286782923077436
+      }
+    },
+    "comparison": {
+      "deltas": {
+        "hit": -0.8076923076923077,
+        "precision_at_k": -0.6314102564102565,
+        "context_recall": -0.75,
+        "mrr": -0.7403846153846154,
+        "ndcg": -0.7316943073878269,
+        "source_hit": -1.0
+      },
+      "paired_recall": {
+        "wins": 0,
+        "ties": 5,
+        "losses": 21
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "cba_current",
+      "question": "El CBA que tengo esta vigente?",
+      "local": {
+        "case_id": "cba_current",
+        "question": "El CBA que tengo esta vigente?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.3683,
+        "embed_latency_seconds": 0.1514,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE I Section: Section 1. Definitions. Pages: 1  Section 1. D",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 5. Salary Cap Contract Structure Rul",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE II Section: Section 7. Maximum Annual Salary. Pages: 36  "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "cba_current",
+        "question": "El CBA que tengo esta vigente?",
+        "model": "bge-m3",
+        "latency_seconds": 0.002,
+        "embed_latency_seconds": 0.3178,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "salary_cap",
+      "question": "Que dice el CBA sobre el salary cap?",
+      "local": {
+        "case_id": "salary_cap",
+        "question": "Que dice el CBA sobre el salary cap?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 4.0459,
+        "embed_latency_seconds": 0.1191,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE I Section: Section 1. Definitions. Pages: 5-6  (ll) “Mini",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "salary_cap",
+        "question": "Que dice el CBA sobre el salary cap?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0644,
+        "embed_latency_seconds": 0.4463,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "salary_cap_over",
+      "question": "Que pasa si un equipo excede el limite salarial?",
+      "local": {
+        "case_id": "salary_cap_over",
+        "question": "Que pasa si un equipo excede el limite salarial?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 3.5083,
+        "embed_latency_seconds": 0.1693,
+        "retrieved_count": 4,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE II Section: Section 7. Maximum Annual Salary. Pages: 37  ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.5,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.8597,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "salary_cap_over",
+        "question": "Que pasa si un equipo excede el limite salarial?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0752,
+        "embed_latency_seconds": 0.3628,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "bargaining",
+      "question": "A que se refiere el CBA con bargain?",
+      "local": {
+        "case_id": "bargaining",
+        "question": "A que se refiere el CBA con bargain?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.5231,
+        "embed_latency_seconds": 0.1706,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...ITIONS  Section 1. Definitions. As used in this Agreement, the following terms shall have the following meanings:  (a",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XXXIII Section: Section 4. Testing. Pages: 491  (c) All t",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE IV Section: Section 5. Labor-Management Cooperation and E"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "bargaining",
+        "question": "A que se refiere el CBA con bargain?",
+        "model": "bge-m3",
+        "latency_seconds": 0.1235,
+        "embed_latency_seconds": 0.3323,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "luxury_tax",
+      "question": "Compara luxury tax y salary cap en el CBA",
+      "local": {
+        "case_id": "luxury_tax",
+        "question": "Compara luxury tax y salary cap en el CBA",
+        "model": "nomic-embed-text",
+        "latency_seconds": 3.4274,
+        "embed_latency_seconds": 0.1237,
+        "retrieved_count": 5,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.8887,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "luxury_tax",
+        "question": "Compara luxury tax y salary cap en el CBA",
+        "model": "bge-m3",
+        "latency_seconds": 0.0541,
+        "embed_latency_seconds": 0.3516,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "traveling",
+      "question": "Que es una violacion de pasos segun las reglas NBA?",
+      "local": {
+        "case_id": "traveling",
+        "question": "Que es una violacion de pasos segun las reglas NBA?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.8201,
+        "embed_latency_seconds": 0.106,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 4—DEFINITIONS Section: Section VIII—Pivot Pages: 11  a. A pivot t",
+          "Document: Official NBA Playing Rules Section: RULE NO. 10—VIOLATIONS AND PENALTIES Section: Section XIII—Traveling Pages",
+          "Document: Official NBA Playing Rules Section: RULE NO. 4—DEFINITIONS Section: Section XVIII—Fumble Pages: 13  Section XV"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "traveling",
+        "question": "Que es una violacion de pasos segun las reglas NBA?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0114,
+        "embed_latency_seconds": 0.3648,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "shot_clock",
+      "question": "Que dice la regla del reloj de posesion?",
+      "local": {
+        "case_id": "shot_clock",
+        "question": "Que dice la regla del reloj de posesion?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.4765,
+        "embed_latency_seconds": 0.104,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 7—SHOT CLOCK Section: Section IV—Resetting Shot Clock Pages: 21  ",
+          "Document: Official NBA Playing Rules Section: RULE NO. 7—SHOT CLOCK Section: Section II—Starting and Stopping of Shot Cl",
+          "Document: Official NBA Playing Rules Section: RULE NO. 7—SHOT CLOCK Section: Section IV—Resetting Shot Clock Pages: 22  "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "shot_clock",
+        "question": "Que dice la regla del reloj de posesion?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0195,
+        "embed_latency_seconds": 0.3553,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "qualifying_offer",
+      "question": "Que dice el CBA sobre qualifying offer?",
+      "local": {
+        "case_id": "qualifying_offer",
+        "question": "Que dice el CBA sobre qualifying offer?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.5544,
+        "embed_latency_seconds": 0.1172,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Qualifying Offer” means a qualifying offer as defined in Article XI, Section 1(e).  (yy) “Qualifying Veteran Free Ag",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE I Section: Section 1. Definitions. Pages: 8  or 2; and (i",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XI Section: Section 1. General Rules. Pages: 311-312  (d)"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.6667,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.9197,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "qualifying_offer",
+        "question": "Que dice el CBA sobre qualifying offer?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0369,
+        "embed_latency_seconds": 0.2931,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "traveling_english",
+      "question": "What is a traveling violation under NBA rules?",
+      "local": {
+        "case_id": "traveling_english",
+        "question": "What is a traveling violation under NBA rules?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.7075,
+        "embed_latency_seconds": 0.1154,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 4—DEFINITIONS Section: Section VIII—Pivot Pages: 11  a. A pivot t",
+          "Document: Official NBA Playing Rules Section: RULE NO. 10—VIOLATIONS AND PENALTIES Section: Section VI—Offensive Three-S",
+          "Document: Official NBA Playing Rules Section: RULE NO. 13—INSTANT REPLAY Section: Section II—Reviewable Matters Pages: 5"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.3333,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "traveling_english",
+        "question": "What is a traveling violation under NBA rules?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0096,
+        "embed_latency_seconds": 0.2821,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "traveling_false_premise",
+      "question": "La NBA permite siempre dar tres pasos sin botar, verdad?",
+      "local": {
+        "case_id": "traveling_false_premise",
+        "question": "La NBA permite siempre dar tres pasos sin botar, verdad?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.3974,
+        "embed_latency_seconds": 0.1148,
+        "retrieved_count": 4,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 4—DEFINITIONS Section: Section VIII—Pivot Pages: 11  a. A pivot t",
+          "Document: Official NBA Playing Rules Section: RULE NO. 10—VIOLATIONS AND PENALTIES Section: Section XIII—Traveling Pages",
+          "Document: Official NBA Playing Rules Section: RULE NO. 10—VIOLATIONS AND PENALTIES Section: Section XIII—Traveling Pages",
+          "Document: Official NBA Playing Rules Section: RULE NO. 6—PUTTING BALL IN PLAY—LIVE/DEAD BALL Section: Section I—Start of"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "traveling_false_premise",
+        "question": "La NBA permite siempre dar tres pasos sin botar, verdad?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0239,
+        "embed_latency_seconds": 0.3049,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "luxury_tax_english",
+      "question": "How is the luxury tax threshold different from the salary cap?",
+      "local": {
+        "case_id": "luxury_tax_english",
+        "question": "How is the luxury tax threshold different from the salary cap?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 3.5096,
+        "embed_latency_seconds": 0.1069,
+        "retrieved_count": 5,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.8887,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "luxury_tax_english",
+        "question": "How is the luxury tax threshold different from the salary cap?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0442,
+        "embed_latency_seconds": 0.3045,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "salary_cap_exceptions",
+      "question": "Que excepciones permiten fichar aunque se supere el salary cap?",
+      "local": {
+        "case_id": "salary_cap_exceptions",
+        "question": "Que excepciones permiten fichar aunque se supere el salary cap?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 3.5767,
+        "embed_latency_seconds": 0.1316,
+        "retrieved_count": 5,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE I Section: Section 1. Definitions. Pages: 5-6  (ll) “Mini",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.9519,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "salary_cap_exceptions",
+        "question": "Que excepciones permiten fichar aunque se supere el salary cap?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0391,
+        "embed_latency_seconds": 0.2924,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "shot_clock_english",
+      "question": "When must a shot leave the player's hand before the clock expires?",
+      "local": {
+        "case_id": "shot_clock_english",
+        "question": "When must a shot leave the player's hand before the clock expires?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.8963,
+        "embed_latency_seconds": 0.1295,
+        "retrieved_count": 4,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 7—SHOT CLOCK Section: Section II—Starting and Stopping of Shot Cl",
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: L. EXPIRATION OF TIME Pages: 62  A “high lob",
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: L. EXPIRATION OF TIME Pages: 61  L. EXPIRATI",
+          "Document: Official NBA Playing Rules Section: RULE NO. 13—INSTANT REPLAY Section: Section II—Reviewable Matters Pages: 5"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "shot_clock_english",
+        "question": "When must a shot leave the player's hand before the clock expires?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0023,
+        "embed_latency_seconds": 0.3084,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "qualifying_offer_paraphrase",
+      "question": "Que oferta debe recibir un jugador para poder ser agente libre restringido?",
+      "local": {
+        "case_id": "qualifying_offer_paraphrase",
+        "question": "Que oferta debe recibir un jugador para poder ser agente libre restringido?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.482,
+        "embed_latency_seconds": 0.1407,
+        "retrieved_count": 4,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Restricted Free Agent” means a Veteran Free Agent who is subject to a Team’s Right of First Refusal in accordance wi",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XI Section: Section 1. General Rules. Pages: 317  (f) No ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XXXIII Section: Section 13. Reinstatement. Pages: 517  Fr",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XI Section: Section 5. Restricted Free Agency. Pages: 321"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.25,
+          "context_recall": 1.0,
+          "mrr": 0.25,
+          "ndcg": 0.4307,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "qualifying_offer_paraphrase",
+        "question": "Que oferta debe recibir un jugador para poder ser agente libre restringido?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0519,
+        "embed_latency_seconds": 0.2941,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "goaltending_spanish",
+      "question": "Que infraccion se comete si un defensor toca el balon cuando va bajando hacia la canasta?",
+      "local": {
+        "case_id": "goaltending_spanish",
+        "question": "Que infraccion se comete si un defensor toca el balon cuando va bajando hacia la canasta?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.191,
+        "embed_latency_seconds": 0.1899,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section I—Types Pages: 36-37  a. ",
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: F. PROTEST Pages: 60  to file with him such ",
+          "Document: Official NBA Playing Rules Section: RULE NO. 2—OFFICIALS AND THEIR DUTIES Section: Section VIII—Duties of Time"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.3333,
+          "context_recall": 0.5,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "goaltending_spanish",
+        "question": "Que infraccion se comete si un defensor toca el balon cuando va bajando hacia la canasta?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0026,
+        "embed_latency_seconds": 0.3283,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "right_of_first_refusal",
+      "question": "En que consiste el derecho de tanteo o igualar una oferta por un agente libre restringido?",
+      "local": {
+        "case_id": "right_of_first_refusal",
+        "question": "En que consiste el derecho de tanteo o igualar una oferta por un agente libre restringido?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.53,
+        "embed_latency_seconds": 0.1368,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Restricted Free Agent” means a Veteran Free Agent who is subject to a Team’s Right of First Refusal in accordance wi",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XI Section: Section 5. Restricted Free Agency. Pages: 332",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XI Section: Section 5. Restricted Free Agency. Pages: 322"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "right_of_first_refusal",
+        "question": "En que consiste el derecho de tanteo o igualar una oferta por un agente libre restringido?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0576,
+        "embed_latency_seconds": 0.2988,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "flagrant_foul_difference",
+      "question": "Cual es la diferencia entre una falta flagrante tipo 1 y una tipo 2?",
+      "local": {
+        "case_id": "flagrant_foul_difference",
+        "question": "Cual es la diferencia entre una falta flagrante tipo 1 y una tipo 2?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.3305,
+        "embed_latency_seconds": 0.132,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section X—Away-From-The-Play Foul",
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section I—Types Pages: 37  EXCEPT",
+          "Document: Official NBA Playing Rules Section: RULE NO. 13—INSTANT REPLAY Section: Section II—Reviewable Matters Pages: 4"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.6667,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 0.7602,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "flagrant_foul_difference",
+        "question": "Cual es la diferencia entre una falta flagrante tipo 1 y una tipo 2?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0116,
+        "embed_latency_seconds": 0.3361,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "bird_rights_explanation",
+      "question": "Como funciona la excepcion de derechos Bird para renovar a un jugador por encima del limite salarial?",
+      "local": {
+        "case_id": "bird_rights_explanation",
+        "question": "Como funciona la excepcion de derechos Bird para renovar a un jugador por encima del limite salarial?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.7616,
+        "embed_latency_seconds": 0.1438,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "...“Salary Cap” means the maximum allowable Team Salary for each Team for a Salary Cap Year, subject to the rules and ex",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 4. Determination of Team Salary. Pag",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 6. Exceptions to the Salary Cap. Pag"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.6667,
+          "context_recall": 0.5,
+          "mrr": 0.5,
+          "ndcg": 0.6934,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "bird_rights_explanation",
+        "question": "Como funciona la excepcion de derechos Bird para renovar a un jugador por encima del limite salarial?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0638,
+        "embed_latency_seconds": 0.3286,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "backcourt_violation",
+      "question": "Cuando se considera que la pelota ha vuelto a la pista trasera despues de cruzar al campo de ataque?",
+      "local": {
+        "case_id": "backcourt_violation",
+        "question": "Cuando se considera que la pelota ha vuelto a la pista trasera despues de cruzar al campo de ataque?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.1764,
+        "embed_latency_seconds": 0.1484,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: D. GAME POSTPONEMENT AND CANCELLATIONS Pages",
+          "Document: Official NBA Playing Rules Section: RULE NO. 4—DEFINITIONS Section: Section IV—Fouls Pages: 10  (4) The foul d",
+          "Document: Official NBA Playing Rules Section: RULE NO. 10—VIOLATIONS AND PENALTIES Section: Section XIII—Traveling Pages"
+        ],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "backcourt_violation",
+        "question": "Cuando se considera que la pelota ha vuelto a la pista trasera despues de cruzar al campo de ataque?",
+        "model": "bge-m3",
+        "latency_seconds": 0.002,
+        "embed_latency_seconds": 0.3507,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "trade_exception_rules",
+      "question": "Como funcionan las excepciones generadas tras un traspaso de jugadores de diferente salario?",
+      "local": {
+        "case_id": "trade_exception_rules",
+        "question": "Como funcionan las excepciones generadas tras un traspaso de jugadores de diferente salario?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.2419,
+        "embed_latency_seconds": 0.1403,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XXIV Section: Section 2. Exceptions to General Limitation",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 1(a)(1)(xii). The NBA will work in g",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 8. Trade Rules. Pages: 265-266  (i) "
+        ],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "trade_exception_rules",
+        "question": "Como funcionan las excepciones generadas tras un traspaso de jugadores de diferente salario?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0555,
+        "embed_latency_seconds": 0.3373,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "technical_foul_ejection",
+      "question": "Cuantas faltas tecnicas causan la expulsion automatica de un jugador o entrenador?",
+      "local": {
+        "case_id": "technical_foul_ejection",
+        "question": "Cuantas faltas tecnicas causan la expulsion automatica de un jugador o entrenador?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.3125,
+        "embed_latency_seconds": 0.1298,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section V—Conduct Pages: 34-35  p",
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: B. FOULS: FLAGRANT—UNSPORTSMANLIKE Pages: 58",
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section I—Types Pages: 37  EXCEPT"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.6667,
+          "context_recall": 0.5,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "technical_foul_ejection",
+        "question": "Cuantas faltas tecnicas causan la expulsion automatica de un jugador o entrenador?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0025,
+        "embed_latency_seconds": 0.3225,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "apron_penalties",
+      "question": "Que restricciones o penalizaciones sufren los equipos que superan el segundo apron salarial?",
+      "local": {
+        "case_id": "apron_penalties",
+        "question": "Que restricciones o penalizaciones sufren los equipos que superan el segundo apron salarial?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.6928,
+        "embed_latency_seconds": 0.1343,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, ",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 2. Salary Cap, Minimum Team Salary, "
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 1.0,
+          "context_recall": 1.0,
+          "mrr": 1.0,
+          "ndcg": 1.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "apron_penalties",
+        "question": "Que restricciones o penalizaciones sufren los equipos que superan el segundo apron salarial?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0798,
+        "embed_latency_seconds": 0.3229,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "clear_path_foul",
+      "question": "Que condiciones deben cumplirse para sancionar una falta de camino despejado hacia la canasta?",
+      "local": {
+        "case_id": "clear_path_foul",
+        "question": "Que condiciones deben cumplirse para sancionar una falta de camino despejado hacia la canasta?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.2452,
+        "embed_latency_seconds": 0.1375,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: C. BLOCK-CHARGE Pages: 59  EXCEPTION: Any pl",
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section V—Free Throw Penalty Situ",
+          "Document: Official NBA Playing Rules Section: RULE NO. 12—FOULS AND PENALTIES Section: Section I—Types Pages: 37-38  (7)"
+        ],
+        "metrics": {
+          "hit": 1.0,
+          "precision_at_k": 0.3333,
+          "context_recall": 1.0,
+          "mrr": 0.5,
+          "ndcg": 0.6309,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "clear_path_foul",
+        "question": "Que condiciones deben cumplirse para sancionar una falta de camino despejado hacia la canasta?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0021,
+        "embed_latency_seconds": 0.3251,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "stretch_provision",
+      "question": "Que opcion permite a una franquicia prorratear el salario restante de un jugador cortado durante varios anos?",
+      "local": {
+        "case_id": "stretch_provision",
+        "question": "Que opcion permite a una franquicia prorratear el salario restante de un jugador cortado durante varios anos?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 2.3315,
+        "embed_latency_seconds": 0.1293,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XVII Section: CONDITIONS AT VARIOUS FACILITIES Pages: 359",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 3. Determination of Salary. Pages: 2",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE II Section: Section 8. Promotional Activities. Pages: 48 "
+        ],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "stretch_provision",
+        "question": "Que opcion permite a una franquicia prorratear el salario restante de un jugador cortado durante varios anos?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0534,
+        "embed_latency_seconds": 0.3293,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "eight_second_rule",
+      "question": "Cuanto tiempo tiene el equipo atacante para pasar el balon del campo propio al campo ofensivo?",
+      "local": {
+        "case_id": "eight_second_rule",
+        "question": "Cuanto tiempo tiene el equipo atacante para pasar el balon del campo propio al campo ofensivo?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.1357,
+        "embed_latency_seconds": 0.1409,
+        "retrieved_count": 3,
+        "sources": [
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+          "Official-2025-26-NBA-Playing-Rules_removed.pdf"
+        ],
+        "snippets": [
+          "Document: Official NBA Playing Rules Section: OF THE SITUATION. Section: N. GUIDELINES FOR INFECTION CONTROL Pages: 63  ",
+          "Document: Official NBA Playing Rules Section: II. BASIC PRINCIPLES Section: C. BLOCK-CHARGE Pages: 59  EXCEPTION: Any pl",
+          "Document: Official NBA Playing Rules Section: RULE NO. 8—OUT-OF-BOUNDS AND THROW-IN Section: Section III—The Throw-In Pa"
+        ],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "eight_second_rule",
+        "question": "Cuanto tiempo tiene el equipo atacante para pasar el balon del campo propio al campo ofensivo?",
+        "model": "bge-m3",
+        "latency_seconds": 0.003,
+        "embed_latency_seconds": 0.3235,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    },
+    {
+      "case_id": "moratorium_period",
+      "question": "Que actividades estan prohibidas o restringidas durante el periodo de moratoria de agencias libres en julio?",
+      "local": {
+        "case_id": "moratorium_period",
+        "question": "Que actividades estan prohibidas o restringidas durante el periodo de moratoria de agencias libres en julio?",
+        "model": "nomic-embed-text",
+        "latency_seconds": 1.7293,
+        "embed_latency_seconds": 0.1527,
+        "retrieved_count": 3,
+        "sources": [
+          "CBA_removed.pdf",
+          "CBA_removed.pdf",
+          "CBA_removed.pdf"
+        ],
+        "snippets": [
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE XXIX Section: Section 21. Pro Days. Pages: 449  (ii) a se",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE IV Section: Section 1. Player Pension Benefits. Pages: 73",
+          "Document: NBA Collective Bargaining Agreement Section: ARTICLE VII Section: Section 7. Extensions, Renegotiations, and O"
+        ],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 1.0
+        },
+        "error": null
+      },
+      "google": {
+        "case_id": "moratorium_period",
+        "question": "Que actividades estan prohibidas o restringidas durante el periodo de moratoria de agencias libres en julio?",
+        "model": "bge-m3",
+        "latency_seconds": 0.0027,
+        "embed_latency_seconds": 0.3319,
+        "retrieved_count": 0,
+        "sources": [],
+        "snippets": [],
+        "metrics": {
+          "hit": 0.0,
+          "precision_at_k": 0.0,
+          "context_recall": 0.0,
+          "mrr": 0.0,
+          "ndcg": 0.0,
+          "source_hit": 0.0
+        },
+        "error": "El indice esta creado con embeddings nomic-embed-text, pero la consulta usa bge-m3. Reindexa antes de cambiar el modelo: python3 scripts/ingest_docs.py --reset --embedding-model bge-m3"
+      }
+    }
+  ]
+}

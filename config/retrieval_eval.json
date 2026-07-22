@@ -138,5 +138,125 @@
     "tags": ["cba", "paraphrase", "spanish"],
     "must_source": "CBA_removed.pdf",
     "must_terms": ["Qualifying Offer"]
+  },
+  {
+    "id": "goaltending_spanish",
+    "question": "Que infraccion se comete si un defensor toca el balon cuando va bajando hacia la canasta?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["rules", "cross-lingual", "paraphrase"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Goaltending", "basket"]
+  },
+  {
+    "id": "right_of_first_refusal",
+    "question": "En que consiste el derecho de tanteo o igualar una oferta por un agente libre restringido?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "cross-lingual", "paraphrase"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Right of First Refusal"]
+  },
+  {
+    "id": "flagrant_foul_difference",
+    "question": "Cual es la diferencia entre una falta flagrante tipo 1 y una tipo 2?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["rules", "comparison", "spanish"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Flagrant Foul", "unnecessary"]
+  },
+  {
+    "id": "bird_rights_explanation",
+    "question": "Como funciona la excepcion de derechos Bird para renovar a un jugador por encima del limite salarial?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "cross-lingual", "terminology"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Veteran Free Agent Exception", "Bird"]
+  },
+  {
+    "id": "backcourt_violation",
+    "question": "Cuando se considera que la pelota ha vuelto a la pista trasera despues de cruzar al campo de ataque?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["rules", "cross-lingual", "paraphrase"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["backcourt"]
+  },
+  {
+    "id": "trade_exception_rules",
+    "question": "Como funcionan las excepciones generadas tras un traspaso de jugadores de diferente salario?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "cross-lingual", "paraphrase"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Traded Player Exception"]
+  },
+  {
+    "id": "technical_foul_ejection",
+    "question": "Cuantas faltas tecnicas causan la expulsion automatica de un jugador o entrenador?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["rules", "paraphrase", "spanish"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Technical Foul", "disqualified"]
+  },
+  {
+    "id": "apron_penalties",
+    "question": "Que restricciones o penalizaciones sufren los equipos que superan el segundo apron salarial?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "paraphrase", "cba-policy"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Apron", "Tax"]
+  },
+  {
+    "id": "clear_path_foul",
+    "question": "Que condiciones deben cumplirse para sancionar una falta de camino despejado hacia la canasta?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["rules", "cross-lingual", "paraphrase"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["Clear Path"]
+  },
+  {
+    "id": "stretch_provision",
+    "question": "Que opcion permite a una franquicia prorratear el salario restante de un jugador cortado durante varios anos?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "cross-lingual", "paraphrase"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Stretch"]
+  },
+  {
+    "id": "eight_second_rule",
+    "question": "Cuanto tiempo tiene el equipo atacante para pasar el balon del campo propio al campo ofensivo?",
+    "source": "rules",
+    "top_k": 3,
+    "difficulty": "medium",
+    "tags": ["rules", "cross-lingual", "spanish"],
+    "must_source": "Official-2025-26-NBA-Playing-Rules_removed.pdf",
+    "must_terms": ["8-second", "backcourt"]
+  },
+  {
+    "id": "moratorium_period",
+    "question": "Que actividades estan prohibidas o restringidas durante el periodo de moratoria de agencias libres en julio?",
+    "source": "cba",
+    "top_k": 3,
+    "difficulty": "hard",
+    "tags": ["cba", "cross-lingual", "paraphrase"],
+    "must_source": "CBA_removed.pdf",
+    "must_terms": ["Moratorium Period"]
   }
 ]
