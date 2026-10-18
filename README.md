@@ -70,7 +70,6 @@ Respuesta con fuentes, datos actuales e impacto estimado
 ```text
 nba-rag-assistant/
 ├── README.md
-├── ENTREGA.md
 ├── requirements.txt
 ├── docker-compose.yml
 ├── Dockerfile.api
@@ -92,13 +91,14 @@ nba-rag-assistant/
 │   ├── CBA_removed.pdf
 │   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
 │   └── tfm/
-│       ├── EXPLICACION_TFM.md
 │       ├── README.md
+│       ├── comparativa_embeddings_tfm.md
+│       ├── comparativa_embeddings_vector_puro_tfm.md
+│       ├── escalabilidad_documental.md
 │       ├── evaluacion_rag.md
-│       ├── guia_presentacion_tfm.md
+│       ├── inteligencia_enrutado_nba.md
 │       ├── mejoras_futuras.md
-│       ├── plantilla_memoria.md
-│       └── speech.txt
+│       └── validacion_funcional.md
 ├── scripts/
 │   ├── ask_docs.py
 │   ├── evaluate_answers.py
@@ -846,11 +846,9 @@ Reduce lotes y aumenta pausas:
 python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 ```
 
-## Notas para el TFM
+## Documentación técnica del sistema
 
-El punto de entrada es `docs/tfm/README.md` y el borrador estructural de la
-memoria está en `docs/tfm/plantilla_memoria.md`. La lista de comprobaciones antes
-de empaquetar o defender el proyecto está en `ENTREGA.md`.
+El punto de entrada a las especificaciones técnicas se encuentra en `docs/tfm/README.md`.
 
 La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
 de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura
