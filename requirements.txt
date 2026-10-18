@@ -4,3 +4,4 @@ fastapi
 python-multipart
 pypdf
 uvicorn[standard]
+matplotlib

@@ -7,7 +7,7 @@ data/*.db
 data/*.sqlite
 data/*.sqlite3
 data/qdrant/
-data/qdrant-web.log
+data/*.log
 data/extracted/
 data/uploads/
 tools/qdrant/

@@ -58,31 +58,31 @@ let PROFILE_PRESETS = {
     hint: "Respuesta breve con menos contexto y menor coste local.",
   },
   normal: {
-    model: "gemma3:4b",
-    topK: 4,
-    maxChunkChars: 640,
-    maxPredict: 420,
-    numCtx: 3072,
+    model: "phi4-mini",
+    topK: 3,
+    maxChunkChars: 450,
+    maxPredict: 300,
+    numCtx: 2048,
     temperature: 0.0,
     rerank: false,
-    hint: "Equilibrio entre precisión, fuentes y latencia.",
+    hint: "Equilibrio óptimo entre precisión, fidelidad y latencia mínima.",
   },
   precise: {
-    model: "gemma3:4b",
-    topK: 6,
-    maxChunkChars: 860,
-    maxPredict: 640,
-    numCtx: 4096,
+    model: "phi4-mini",
+    topK: 5,
+    maxChunkChars: 600,
+    maxPredict: 420,
+    numCtx: 3072,
     temperature: 0.0,
     rerank: true,
     hint: "Más contexto para comparaciones o preguntas legales.",
   },
   expert: {
-    model: "gemma3:4b",
-    topK: 8,
-    maxChunkChars: 1100,
-    maxPredict: 900,
-    numCtx: 6144,
+    model: "phi4-mini",
+    topK: 6,
+    maxChunkChars: 800,
+    maxPredict: 600,
+    numCtx: 4096,
     temperature: 0.0,
     rerank: true,
     hint: "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
@@ -97,6 +97,16 @@ let PROFILE_PRESETS = {
     rerank: true,
     hint: "Perfil experimental Gemma 4 E2B; más pesado en disco, pero razonable para probar en 16 GB de RAM.",
   },
+  phi4: {
+    model: "phi4-mini",
+    topK: 3,
+    maxChunkChars: 450,
+    maxPredict: 320,
+    numCtx: 2048,
+    temperature: 0.0,
+    rerank: false,
+    hint: "Perfil SOTA SLM (3.8B): alta fidelidad de citas, rigor lógico y seguimiento estricto de contexto.",
+  },
 };
 
 function activeProfile() {
@@ -110,6 +120,7 @@ function syncProfiles(profiles = {}) {
     precise: "Precisa",
     expert: "Técnica",
     gemma4: "Gemma 4 E2B",
+    phi4: "Phi-4 Mini (3.8B)",
   };
   for (const [key, value] of Object.entries(profiles)) {
     PROFILE_PRESETS[key] = {
@@ -1125,7 +1136,6 @@ async function uploadDocument() {
           : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados.`;
       }
     }
-    sourceSelect.value = "user";
     if (documentInput) documentInput.value = "";
     await loadStatus();
   } catch (error) {

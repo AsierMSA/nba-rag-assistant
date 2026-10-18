@@ -98,6 +98,7 @@ DEFAULT_EMBED_MODEL = "google:auto-free"
 DEFAULT_CHAT_MODEL = "qwen2.5:3b-instruct"
 GEMMA3_SMALL_CHAT_MODEL = "gemma3:1b"
 GEMMA4_E2B_CHAT_MODEL = "gemma4:e2b"
+PHI4_MINI_CHAT_MODEL = "phi4-mini"
 DEFAULT_VECTOR_BACKEND = env_text("RAG_VECTOR_BACKEND", "auto").lower()
 QDRANT_URL_ENV = os.getenv("QDRANT_URL", "").strip()
 QDRANT_URL = QDRANT_URL_ENV or "http://127.0.0.1:6333"
@@ -108,6 +109,7 @@ SUGGESTED_CHAT_MODELS = (
     GEMMA3_SMALL_CHAT_MODEL,
     "gemma3:4b",
     GEMMA4_E2B_CHAT_MODEL,
+    PHI4_MINI_CHAT_MODEL,
     "deepseek-r1:8b",
 )
 SUGGESTED_EMBED_MODELS = (
@@ -121,15 +123,32 @@ SUGGESTED_EMBED_MODELS = (
 DEFAULT_CHUNK_SIZE = 1200
 DEFAULT_CHUNK_OVERLAP = 260
 DEFAULT_INGEST_BATCH_SIZE = 25
+def detect_optimal_threads() -> int:
+    """Calcula el numero optimo de hilos segun cores fisicos para evitar contencion de hiperhilos."""
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            physical_cores = {
+                line.split(":")[1].strip()
+                for line in f
+                if line.lower().startswith("core id")
+            }
+            if physical_cores:
+                return len(physical_cores)
+    except Exception:
+        pass
+    logical = os.cpu_count() or 8
+    return min(max(logical - 2, 4), 10)
+
+
 CPU_COUNT = os.cpu_count() or 8
 DEFAULT_NUM_THREADS = env_int(
     "RAG_OLLAMA_NUM_THREADS",
-    min(max(CPU_COUNT - 2, 4), 12),
+    detect_optimal_threads(),
     1,
     max(1, CPU_COUNT),
 )
 DEFAULT_NUM_CTX = env_int("RAG_OLLAMA_NUM_CTX", 2048, 512, 8192)
-DEFAULT_NUM_PREDICT = env_int("RAG_OLLAMA_NUM_PREDICT", 512, 64, 2048)
+DEFAULT_NUM_PREDICT = env_int("RAG_OLLAMA_NUM_PREDICT", 320, 64, 2048)
 ANSWER_REGENERATION_ATTEMPTS = env_int(
     "RAG_ANSWER_REGENERATION_ATTEMPTS",
     1,
@@ -137,7 +156,7 @@ ANSWER_REGENERATION_ATTEMPTS = env_int(
     2,
 )
 OLLAMA_NUM_GPU = env_optional_int("RAG_OLLAMA_NUM_GPU", 0, 999)
-OLLAMA_KEEP_ALIVE = env_text("RAG_OLLAMA_KEEP_ALIVE", "5m")
+OLLAMA_KEEP_ALIVE = env_text("RAG_OLLAMA_KEEP_ALIVE", "30m")
 ENABLE_QUERY_TRANSLATION = env_bool("RAG_ENABLE_QUERY_TRANSLATION", False)
 INDEX_VERSION = 5
 GOOGLE_EMBED_PREFIX = "google:"
@@ -177,7 +196,7 @@ RESPONSE_PROFILES = {
         "label": "Rapida",
         "model": GEMMA3_SMALL_CHAT_MODEL,
         "top_k": 2,
-        "max_chunk_chars": 320,
+        "max_chunk_chars": 280,
         "num_ctx": 1024,
         "num_predict": 120,
         "enable_rerank": False,
@@ -186,33 +205,33 @@ RESPONSE_PROFILES = {
     },
     "normal": {
         "label": "Normal",
-        "model": "gemma3:4b",
-        "top_k": 4,
-        "max_chunk_chars": 640,
-        "num_ctx": 3072,
-        "num_predict": 420,
+        "model": PHI4_MINI_CHAT_MODEL,
+        "top_k": 3,
+        "max_chunk_chars": 450,
+        "num_ctx": 2048,
+        "num_predict": 300,
         "enable_rerank": False,
         "temperature": 0.0,
-        "hint": "Equilibrio entre precision, fuentes y latencia.",
+        "hint": "Equilibrio optimo entre precision, fidelidad y latencia minima.",
     },
     "precise": {
         "label": "Precisa",
-        "model": "gemma3:4b",
-        "top_k": 6,
-        "max_chunk_chars": 860,
-        "num_ctx": 4096,
-        "num_predict": 640,
+        "model": PHI4_MINI_CHAT_MODEL,
+        "top_k": 5,
+        "max_chunk_chars": 600,
+        "num_ctx": 3072,
+        "num_predict": 420,
         "enable_rerank": True,
         "temperature": 0.0,
         "hint": "Mas contexto para comparaciones o preguntas legales.",
     },
     "expert": {
         "label": "Tecnica",
-        "model": "gemma3:4b",
-        "top_k": 8,
-        "max_chunk_chars": 1100,
-        "num_ctx": 6144,
-        "num_predict": 900,
+        "model": PHI4_MINI_CHAT_MODEL,
+        "top_k": 6,
+        "max_chunk_chars": 800,
+        "num_ctx": 4096,
+        "num_predict": 600,
         "enable_rerank": True,
         "temperature": 0.0,
         "hint": "Respuesta para usuarios que conocen salary cap, aprons, excepciones y reglas.",
@@ -227,6 +246,17 @@ RESPONSE_PROFILES = {
         "enable_rerank": True,
         "temperature": 0.0,
         "hint": "Perfil experimental Gemma 4 E2B; mas pesado en disco, pero razonable para probar en 16 GB de RAM.",
+    },
+    "phi4": {
+        "label": "Phi-4 Mini (3.8B)",
+        "model": PHI4_MINI_CHAT_MODEL,
+        "top_k": 3,
+        "max_chunk_chars": 450,
+        "num_ctx": 2048,
+        "num_predict": 320,
+        "enable_rerank": True,
+        "temperature": 0.0,
+        "hint": "Perfil SOTA SLM (3.8B): maxima fidelidad de citas, rigor logico y respuesta ultra rapida.",
     },
 }
 

@@ -166,9 +166,10 @@ Notas de carpetas:
 - Docker y Docker Compose para el despliegue reproducible.
 - Ollama en `http://127.0.0.1:11434`.
 - Modelos de chat recomendados en Ollama:
-  `qwen2.5:3b-instruct`, `gemma3:1b`, `gemma3:4b` y `gemma4:e2b`.
-  `gemma3:4b` es el equilibrio recomendado para el perfil normal y `gemma3:1b`
-  queda como alternativa rápida y ligera. `gemma4:e2b` queda como perfil
+  `qwen2.5:3b-instruct`, `phi4-mini` (3.8B SOTA), `gemma3:1b`, `gemma3:4b` y `gemma4:e2b`.
+  `phi4-mini` es el modelo SOTA compacto (3.8B) de referencia para alta fidelidad documental y citas.
+  `gemma3:4b` es el equilibrio estándar anterior, `gemma3:1b`
+  queda como alternativa rápida y ligera, y `gemma4:e2b` queda como perfil
   experimental para comparar Gemma 4 en equipos con 16 GB de RAM.
 - Modelo de embeddings local opcional:
   `bge-m3`, `mxbai-embed-large`, `snowflake-arctic-embed` o `nomic-embed-text`.
@@ -187,6 +188,7 @@ sudo apt install poppler-utils
 Modelos Ollama sugeridos:
 
 ```bash
+ollama pull phi4-mini
 ollama pull qwen2.5:3b-instruct
 ollama pull gemma3:1b
 ollama pull gemma3:4b
@@ -453,6 +455,7 @@ Perfiles disponibles:
 - `precise`: más contexto para comparaciones o preguntas legales.
 - `expert`: más contexto y tono técnico para salary cap, aprons, excepciones,
   RFA, Bird rights o reglas por secciones.
+- `phi4`: perfil con `phi4-mini` (3.8B SOTA) para máxima fidelidad lógica, consistencia y citas documentales.
 - `gemma4`: perfil experimental con `gemma4:e2b` para comparar Gemma 4 local.
 
 ## UI web

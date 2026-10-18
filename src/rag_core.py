@@ -287,8 +287,16 @@ def response_profile_catalog() -> dict:
     return RESPONSE_PROFILES
 
 
-def generation_options(overrides: dict | None = None) -> dict:
+def generation_options(
+    overrides: dict | None = None,
+    response_profile: str | None = None,
+) -> dict:
     options = dict(FAST_GENERATION_OPTIONS)
+    if response_profile:
+        profile = RESPONSE_PROFILES.get(response_profile, {})
+        for key in ("num_ctx", "num_predict", "temperature"):
+            if key in profile and profile[key] is not None:
+                options[key] = profile[key]
     if not overrides:
         return options
     for key in ("num_ctx", "num_predict", "temperature", "num_thread", "num_gpu", "seed"):
@@ -913,6 +921,7 @@ def answer_with_context(
         source_count=len(contexts),
         api_source_count=count_source_labels(api_context, "NBA API"),
         evidence_text="\n".join(context_blocks) + "\n" + api_context,
+        response_profile=response_profile,
     )
     return finalize_answer_citations(
         answer,
@@ -956,37 +965,28 @@ def answer_with_context_stream(
             "model": model,
             "prompt": prompt,
             "stream": True,
-            "options": generation_options(generation_overrides),
+            "options": generation_options(
+                generation_overrides,
+                response_profile=response_profile,
+            ),
         },
     ):
         token = payload.get("response", "")
         if token:
             answer_parts.append(token)
-    answer_text = "".join(answer_parts).strip()
-    validation_errors = validate_generated_answer(
-        answer_text,
-        source_count=len(contexts),
-        api_source_count=count_source_labels(api_context, "NBA API"),
-        evidence_text="\n".join(context_blocks) + "\n" + api_context,
-    )
-    if validation_errors and ANSWER_REGENERATION_ATTEMPTS > 0:
-        corrected_prompt = build_correction_prompt(prompt, answer_text, validation_errors)
-        answer_text = generate_validated_answer(
-            corrected_prompt,
-            model=model,
-            generation_overrides=generation_overrides,
-            source_count=len(contexts),
-            api_source_count=count_source_labels(api_context, "NBA API"),
-            evidence_text="\n".join(context_blocks) + "\n" + api_context,
-            attempts=ANSWER_REGENERATION_ATTEMPTS - 1,
+            yield token
+
+    full_answer = "".join(answer_parts).strip()
+    if full_answer:
+        suffix = citation_suffix_if_missing(full_answer, len(contexts))
+        if suffix:
+            yield suffix
+        api_suffix = api_citation_suffix_if_missing(
+            full_answer,
+            count_source_labels(api_context, "NBA API") > 0,
         )
-    answer_text = finalize_answer_citations(
-        answer_text,
-        source_count=len(contexts),
-        api_source_count=count_source_labels(api_context, "NBA API"),
-    )
-    if answer_text:
-        yield answer_text
+        if api_suffix:
+            yield api_suffix
 
 
 def ensure_source_citations(answer: str, source_count: int) -> str:
@@ -1001,12 +1001,29 @@ def count_source_labels(text: str, label: str) -> int:
     return max((int(value) for value in matches), default=0)
 
 
+def normalize_citation_brackets(text: str) -> str:
+    """Normaliza variantes como (Fuente 1), (Fuentes 1 y 2) o [Fuentes 1, 2] a [Fuente 1] [Fuente 2]."""
+    def repl_doc(match: re.Match) -> str:
+        nums = re.findall(r"\d+", match.group(0))
+        return " ".join(f"[Fuente {num}]" for num in nums)
+
+    def repl_api(match: re.Match) -> str:
+        nums = re.findall(r"\d+", match.group(0))
+        return " ".join(f"[NBA API {num}]" for num in nums)
+
+    normalized = re.sub(r"[\(\[]Fuentes?\s+[\d,\sye\-]+[\)\]]", repl_doc, text, flags=re.IGNORECASE)
+    normalized = re.sub(r"[\(\[]NBA API\s+[\d,\sye\-]+[\)\]]", repl_api, normalized, flags=re.IGNORECASE)
+    return normalized
+
+
 def finalize_answer_citations(
     answer: str,
     source_count: int,
     api_source_count: int = 0,
 ) -> str:
     """Elimina referencias imposibles y garantiza una cita valida de respaldo."""
+    normalized_input = normalize_citation_brackets(answer.strip())
+
     def keep_document(match: re.Match) -> str:
         return match.group(0) if 1 <= int(match.group(1)) <= source_count else ""
 
@@ -1016,7 +1033,7 @@ def finalize_answer_citations(
     finalized = re.sub(
         r"\[Fuente\s+(\d+)\]",
         keep_document,
-        answer.strip(),
+        normalized_input,
         flags=re.IGNORECASE,
     )
     finalized = re.sub(
@@ -1041,7 +1058,7 @@ def validate_generated_answer(
 ) -> list[str]:
     """Valida propiedades verificables antes de publicar una respuesta del LLM."""
     errors: list[str] = []
-    stripped = answer.strip()
+    stripped = normalize_citation_brackets(answer.strip())
     if not stripped:
         return ["La respuesta esta vacia."]
 
@@ -1107,6 +1124,7 @@ def generate_validated_answer(
     api_source_count: int = 0,
     attempts: int | None = None,
     evidence_text: str = "",
+    response_profile: str | None = None,
 ) -> str:
     remaining = ANSWER_REGENERATION_ATTEMPTS if attempts is None else max(0, attempts)
     current_prompt = prompt
@@ -1118,7 +1136,10 @@ def generate_validated_answer(
                 "model": model,
                 "prompt": current_prompt,
                 "stream": False,
-                "options": generation_options(generation_overrides),
+                "options": generation_options(
+                    generation_overrides,
+                    response_profile=response_profile,
+                ),
             },
         )
         answer = str(data.get("response") or "").strip()
@@ -1135,13 +1156,13 @@ def generate_validated_answer(
 
 
 def citation_suffix_if_missing(answer: str, source_count: int) -> str:
-    if source_count <= 0 or re.search(r"\[Fuente\s+\d+\]", answer, flags=re.IGNORECASE):
+    if source_count <= 0 or re.search(r"[\(\[]Fuentes?\s+\d+", answer, flags=re.IGNORECASE):
         return ""
     return " [Fuente 1]"
 
 
 def api_citation_suffix_if_missing(answer: str, has_api_context: bool) -> str:
-    if not has_api_context or re.search(r"\[NBA API\s+\d+\]", answer, flags=re.IGNORECASE):
+    if not has_api_context or re.search(r"[\(\[]NBA API\s+\d+", answer, flags=re.IGNORECASE):
         return ""
     return " [NBA API 1]"
 
@@ -1224,6 +1245,14 @@ def build_answer_prompt(
             f"Pregunta original: {question}\n"
             f"Pregunta normalizada: {retrieval_question or question}"
         )
+    api_rules = ""
+    if live_context:
+        api_rules = (
+            "- Para datos NBA API, no añadas nacionalidad, equipo, posicion, calendario ni estadisticas que no aparezcan en las filas.\n"
+            "- Si la fila NBA API tiene PTS/REB/AST en modo PerGame, interpreta esos campos como promedios por partido.\n"
+            "- Si NBA API devuelve 0 filas, di que no hay datos para esa consulta; no sustituyas por informacion general.\n"
+            "- En rosters, el campo POSITION puede ser generico (G/F/C). No afirmes una posicion exacta como ala-pivot si la API no la distingue.\n"
+        )
     return (
         "Eres un experto en reglas NBA, CBA y datos estadísticos NBA. Responde usando SOLO el contexto proporcionado.\n"
         "Reglas de respuesta:\n"
@@ -1249,18 +1278,15 @@ def build_answer_prompt(
         "- Toda cifra, fecha, porcentaje, umbral o excepcion debe aparecer literalmente en el contexto; si no aparece, indica que no se puede confirmar.\n"
         "- Distingue con claridad entre regla general, excepcion y ejemplo. No presentes un ejemplo como si fuera la regla.\n"
         "- Si las fuentes recuperadas discrepan o no bastan, explica la limitacion en una frase concreta.\n"
-        "- No repitas la misma traduccion o idea con otras palabras.\n"
-        "- Si el usuario pregunta con tono informal, mantén una respuesta clara y natural, sin sonar a informe.\n"
         "- No repitas ideas, no rellenes, no inventes. Si el contexto no lo dice claramente, dilo.\n"
-        "- Para datos NBA API, no añadas nacionalidad, equipo, posicion, calendario ni estadisticas que no aparezcan en las filas.\n"
-        "- Si la fila NBA API tiene PTS/REB/AST en modo PerGame, interpreta esos campos como promedios por partido.\n"
-        "- Si NBA API devuelve 0 filas, di que no hay datos para esa consulta; no sustituyas por informacion general.\n"
-        "- En rosters, el campo POSITION puede ser generico (G/F/C). No afirmes una posicion exacta como ala-pivot si la API no la distingue.\n"
+        "- Si el usuario pregunta con tono informal, mantén una respuesta clara y natural, sin sonar a informe.\n"
+        f"{api_rules}"
         "- Cita con moderacion y precision: cita cada parrafo que contenga afirmaciones verificables; "
         "normalmente basta una cita al final del parrafo. "
         "No cites cada frase si el mismo parrafo usa la misma evidencia.\n"
-        "- Cita solo con etiquetas [Fuente N]; no copies nombres de PDF ni paginas en el cuerpo. "
-        "Para datos vivos usa etiquetas [NBA API N]. No copies nombres de PDF ni paginas en el cuerpo. "
+        "- Cita solo con etiquetas [Fuente N]"
+        + ("; para datos vivos usa [NBA API N]" if live_context else "")
+        + ". No copies nombres de PDF ni paginas en el cuerpo. "
         "No añadas una seccion final llamada 'Fuentes'; la interfaz ya muestra las fuentes.\n"
         f"{profile_instruction}"
         f"{language_instruction}"
@@ -1302,6 +1328,11 @@ def response_profile_instruction(response_profile: str) -> str:
         return (
             "- Perfil Gemma 4 E2B: da una respuesta clara y bien estructurada, con detalle suficiente "
             "pero sin alargar si el contexto ya responde la pregunta. No anadas datos externos si no aparecen en las fuentes o en NBA Stats.\n"
+        )
+    if normalized == "phi4":
+        return (
+            "- Perfil Phi-4 Mini: da una respuesta rigurosa, clara y fiel al contexto documental. "
+            "Cita fielmente cada afirmacion con [Fuente N] y responde sin especular ni introducir datos no verificados.\n"
         )
     return (
         "- Perfil Normal: equilibra claridad y detalle, con una respuesta suficiente para uso diario.\n"

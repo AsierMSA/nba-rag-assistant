@@ -181,6 +181,15 @@ def find_season(text: str) -> str | None:
         end_suffix = int(explicit.group(2))
         return f"{start_year}-{end_suffix:02d}"
 
+    short_explicit = re.search(r"\b(\d{2})\s*[-/]\s*(\d{2})\b", lowered)
+    if short_explicit:
+        start_suffix = int(short_explicit.group(1))
+        end_suffix = int(short_explicit.group(2))
+        start_century = 2000 if start_suffix < 80 else 1900
+        start_year = start_century + start_suffix
+        if end_suffix == (start_year + 1) % 100:
+            return f"{start_year}-{end_suffix:02d}"
+
     season_match = re.search(r"\b(?:temporada|season)\s*(?:20)?(\d{2})\b", lowered)
     if season_match:
         end_year = 2000 + int(season_match.group(1))

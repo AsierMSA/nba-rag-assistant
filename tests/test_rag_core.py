@@ -31,6 +31,7 @@ from rag_core import (  # noqa: E402
     DEFAULT_LOCAL_EMBED_MODEL,
     ChunkRecord,
     DocumentState,
+    answer_with_context_stream,
     build_answer_prompt,
     build_retrieval_query,
     chunk_pages,
@@ -234,6 +235,13 @@ class RagCoreTests(unittest.TestCase):
         self.assertNotIn("NBA API 4", answer)
         self.assertIn("[Fuente 1]", answer)
         self.assertIn("[NBA API 1]", answer)
+
+    def test_normalize_citation_brackets(self) -> None:
+        raw = "Segun el CBA (Fuente 1) y las reglas (Fuentes 2 y 3), ver [NBA API 1, 2]."
+        normalized = rag_core.normalize_citation_brackets(raw)
+        self.assertIn("[Fuente 1]", normalized)
+        self.assertIn("[Fuente 2] [Fuente 3]", normalized)
+        self.assertIn("[NBA API 1] [NBA API 2]", normalized)
 
     def test_source_kind_for_file(self) -> None:
         self.assertEqual(source_kind_for_file("CBA_removed.pdf"), "cba")
@@ -795,6 +803,8 @@ class RagCoreTests(unittest.TestCase):
         self.assertEqual(catalog["response_profiles"]["fast"]["model"], "gemma3:1b")
         self.assertIn("gemma4:e2b", catalog["chat_models"])
         self.assertEqual(catalog["response_profiles"]["gemma4"]["model"], "gemma4:e2b")
+        self.assertIn("phi4-mini", catalog["chat_models"])
+        self.assertEqual(catalog["response_profiles"]["phi4"]["model"], "phi4-mini")
         self.assertEqual(catalog["active_embedding_model"], "bge-m3")
 
     def test_retrieve_context_returns_ranked_context_without_ollama(self) -> None:
@@ -1312,6 +1322,47 @@ class RagCoreTests(unittest.TestCase):
             finally:
                 rag_core.embed_text = old_embed_text
                 rag_core.find_definition_context = old_find_definition_context
+
+    def test_answer_with_context_stream_yields_tokens_and_appends_missing_citation(self) -> None:
+        old_ollama_stream = rag_core.ollama_stream
+        captured_requests = []
+
+        def mock_ollama_stream(path: str, payload: dict):
+            captured_requests.append((path, payload))
+            yield {"response": "El Salary Cap "}
+            yield {"response": "determina la masa salarial."}
+
+        rag_core.ollama_stream = mock_ollama_stream
+        try:
+            chunks = [
+                ChunkRecord(
+                    source_file="CBA.pdf",
+                    page_start=1,
+                    page_end=2,
+                    chunk_index=0,
+                    content="Salary Cap defines team salary limit.",
+                    embedding=[1.0, 0.0],
+                )
+            ]
+            tokens = list(
+                answer_with_context_stream(
+                    "Que es el salary cap?",
+                    contexts=chunks,
+                    response_profile="phi4",
+                )
+            )
+            self.assertEqual(
+                tokens,
+                ["El Salary Cap ", "determina la masa salarial.", " [Fuente 1]"],
+            )
+            self.assertEqual(len(captured_requests), 1)
+            path, payload = captured_requests[0]
+            self.assertEqual(path, "/api/generate")
+            options = payload.get("options", {})
+            self.assertEqual(options.get("num_ctx"), 2048)
+            self.assertEqual(options.get("num_predict"), 320)
+        finally:
+            rag_core.ollama_stream = old_ollama_stream
 
 
 if __name__ == "__main__":
