@@ -3,55 +3,52 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#07152e">
-    <title>NBA RAG Chat - Asistente de Normativa</title>
+    <meta name="theme-color" content="#f6f6f4">
+    <title>NBA RAG — Asistente Documental y Estadísticas</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=20261219-docs">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=20261219-clean2">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   </head>
   <body>
-    <!-- Ambient glowing backgrounds -->
-    <div class="bg-glows" aria-hidden="true">
-      <div class="glow-blob glow-1"></div>
-      <div class="glow-blob glow-2"></div>
-      <div class="glow-blob glow-3"></div>
-      <div class="court-lines"></div>
-    </div>
-
     <main class="app-shell" id="appShell">
-      <!-- Collapsible Control Panel (Sidebar) -->
-      <aside class="side-panel" id="sidePanel" aria-label="Panel de control">
+      <aside class="side-panel" id="sidePanel" aria-label="Panel lateral">
         <div class="brand-block">
-          <div class="brand-mark">
-            <img
-              class="brand-logo"
-              src="/static/nba-logo-on-transparent-background-free-vector.jpg"
-              alt="NBA"
-            >
-          </div>
+          <img
+            class="brand-logo"
+            src="/static/nba-logo-on-transparent-background-free-vector.jpg"
+            alt="NBA"
+          >
           <div class="brand-copy">
-            <span class="brand-kicker">Courtside intelligence</span>
-            <h1>NBA <span>RAG</span></h1>
-            <p id="statusLine">Indice: cargando</p>
+            <h1>NBA RAG</h1>
+            <p id="statusLine">Cargando índice...</p>
           </div>
         </div>
 
-        <section class="chat-history-panel" aria-labelledby="chatHistoryTitle">
-          <div class="history-heading">
-            <h2 id="chatHistoryTitle"><span>00</span> Conversaciones</h2>
-            <button id="newChatButton" class="new-chat-button" type="button" title="Nueva conversación" aria-label="Nueva conversación">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-          </div>
+        <button id="newChatButton" class="new-chat-button" type="button" aria-label="Nueva conversación">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Nueva conversación</span>
+        </button>
+
+        <section class="sidebar-section history-section" aria-labelledby="chatHistoryTitle">
+          <h2 id="chatHistoryTitle">Conversaciones</h2>
           <div id="chatHistoryList" class="chat-history-list" aria-live="polite"></div>
         </section>
 
-        <div class="panel-section">
-          <h2><span>01</span> Configuración</h2>
-          <div class="preset-panel" aria-label="Perfiles de respuesta">
-            <label for="profileSelect">Perfil</label>
+        <section class="sidebar-section" aria-label="Búsqueda">
+          <div class="field-group">
+            <label for="sourceSelect">Fuente</label>
+            <select id="sourceSelect">
+              <option value="auto">Automática</option>
+              <option value="rules">Reglamento NBA</option>
+              <option value="cba">Convenio (CBA)</option>
+              <option value="user">Documentos propios</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="profileSelect">Perfil de respuesta</label>
             <select id="profileSelect">
               <option value="fast">Rápida</option>
               <option value="normal" selected>Normal</option>
@@ -60,218 +57,166 @@
               <option value="gemma4">Gemma 4 E2B</option>
               <option value="phi4">Phi-4 Mini (3.8B)</option>
             </select>
-            <p id="profileHint">Equilibrio entre precisión y detalle.</p>
+            <p id="profileHint" class="field-hint">Equilibrio entre precisión y latencia.</p>
           </div>
-        </div>
+        </section>
 
-        <div class="control-group">
-          <label for="modeSelect">Modo de consulta</label>
-          <select id="modeSelect">
-            <option value="answer">Responder</option>
-            <option value="context">Solo fuentes</option>
-            <option value="compare">Comparar reglas/CBA</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <label for="sourceSelect">Fuente de datos</label>
-          <select id="sourceSelect">
-            <option value="auto">Auto</option>
-            <option value="rules">Reglas</option>
-            <option value="cba">CBA</option>
-            <option value="user">Documentos subidos</option>
-          </select>
-        </div>
-
-        <div class="upload-panel">
-          <h2><span>02</span> Documentos propios</h2>
+        <section class="sidebar-section upload-section" aria-label="Documentos propios">
+          <h2>Documentos propios</h2>
           <form id="uploadForm" class="upload-form">
             <input id="documentInput" type="file" accept=".pdf,.txt,.md,.markdown,.docx" multiple>
-            <button id="uploadButton" type="submit">Subir a Qdrant</button>
+            <button id="uploadButton" type="submit">Subir documentos</button>
           </form>
-          <p id="uploadStatus">PDF, TXT, Markdown o DOCX (hasta 10 por lote). Búsqueda híbrida vectorial + BM25.</p>
+          <p id="uploadStatus" class="field-hint">PDF, TXT, Markdown o DOCX (máx. 10 por lote).</p>
           <div id="userDocsList" class="user-docs-list" aria-live="polite"></div>
-        </div>
+        </section>
 
-        <div class="control-group">
-          <label for="modelInput">Modelo LLM Chat</label>
-          <select id="modelInput">
-            <option value="gemma3:1b">gemma3:1b</option>
-            <option value="qwen2.5:3b-instruct">qwen2.5:3b-instruct</option>
-            <option value="phi4-mini">phi4-mini</option>
-            <option value="gemma3:4b">gemma3:4b</option>
-            <option value="gemma4:e2b">gemma4:e2b</option>
-          </select>
-        </div>
+        <details class="sidebar-details">
+          <summary>Ajustes avanzados</summary>
+          <div class="details-body">
+            <div class="field-group">
+              <label for="modeSelect">Modo</label>
+              <select id="modeSelect">
+                <option value="answer">Responder</option>
+                <option value="context">Solo fuentes</option>
+                <option value="compare">Comparar reglas y CBA</option>
+              </select>
+            </div>
 
-        <details class="advanced-panel">
-          <summary>Opciones avanzadas</summary>
-          <div class="control-row">
-            <label for="topKInput">Fuentes (Top-K)</label>
-            <input id="topKInput" type="number" min="1" max="10" value="5">
+            <div class="field-group">
+              <label for="modelInput">Modelo local</label>
+              <select id="modelInput">
+                <option value="gemma3:1b">gemma3:1b</option>
+                <option value="qwen2.5:3b-instruct">qwen2.5:3b-instruct</option>
+                <option value="phi4-mini">phi4-mini</option>
+                <option value="gemma3:4b">gemma3:4b</option>
+                <option value="gemma4:e2b">gemma4:e2b</option>
+              </select>
+            </div>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="topKInput">Top-K</label>
+                <input id="topKInput" type="number" min="1" max="10" value="5">
+              </div>
+              <div class="field-group">
+                <label for="chunkInput">Caracteres</label>
+                <input id="chunkInput" type="number" min="160" max="1400" step="20" value="650">
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="embeddingInput">Embeddings</label>
+              <select id="embeddingInput">
+                <option value="google:auto-free">google:auto-free</option>
+                <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
+                <option value="bge-m3">bge-m3</option>
+                <option value="nomic-embed-text">nomic-embed-text</option>
+                <option value="mxbai-embed-large">mxbai-embed-large</option>
+                <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
+              </select>
+            </div>
+
+            <label class="check-row" for="rerankInput">
+              <input id="rerankInput" type="checkbox">
+              <span>Rerank con LLM</span>
+            </label>
+
+            <div id="indexStats" class="index-stats"></div>
           </div>
-
-          <div class="control-row">
-            <label for="chunkInput">Tamaño Contexto</label>
-            <input id="chunkInput" type="number" min="160" max="1400" step="20" value="650">
-          </div>
-
-          <div class="control-group">
-            <label for="embeddingInput">Modelo Embeddings</label>
-            <select id="embeddingInput">
-              <option value="google:auto-free">google:auto-free</option>
-              <option value="google:gemini-embedding-001">google:gemini-embedding-001</option>
-              <option value="bge-m3">bge-m3</option>
-              <option value="nomic-embed-text">nomic-embed-text</option>
-              <option value="mxbai-embed-large">mxbai-embed-large</option>
-              <option value="snowflake-arctic-embed">snowflake-arctic-embed</option>
-            </select>
-          </div>
-
-          <label class="check-row" for="rerankInput">
-            <input id="rerankInput" type="checkbox">
-            <span>Rerank LLM</span>
-          </label>
         </details>
-
-        <div class="index-panel">
-          <h2><span>03</span> Base de datos</h2>
-          <div id="indexStats" class="index-stats"></div>
-        </div>
       </aside>
 
-      <!-- Main Chat Area -->
-      <section class="chat-panel" aria-label="Chat RAG">
+      <section class="chat-panel" aria-label="Área de consulta">
         <header class="chat-topbar">
           <div class="topbar-left">
-            <button id="sidebarToggle" class="sidebar-toggle-btn" type="button" aria-label="Alternar panel de control" title="Menú lateral">
-              <svg class="toggle-icon" viewBox="0 0 24 24" width="24" height="24">
-                <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>
+            <button id="sidebarToggle" class="icon-button" type="button" aria-label="Alternar barra lateral" title="Barra lateral">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+                <line x1="9" y1="4" x2="9" y2="20" stroke="currentColor" stroke-width="1.7"/>
               </svg>
             </button>
-            <div>
-              <span class="topbar-eyebrow">NBA Knowledge Desk</span>
-              <h2>Asistente Normativo NBA</h2>
-              <p id="retrievalLine">Listo para consultar</p>
+            <div class="topbar-meta">
+              <span class="topbar-title">Asistente</span>
+              <span id="retrievalLine" class="topbar-status">Listo</span>
             </div>
           </div>
           <div class="topbar-actions">
             <button
               id="themeToggle"
-              class="theme-toggle"
+              class="text-button"
               type="button"
               aria-label="Activar modo noche"
               aria-pressed="false"
-              title="Alternar tema"
             >
-              <span class="theme-toggle-track" aria-hidden="true">
-                <span class="theme-toggle-thumb"></span>
-              </span>
-              <span class="theme-toggle-label">Noche</span>
+              <span class="theme-toggle-label">Oscuro</span>
             </button>
-            <button id="clearButton" class="icon-button" type="button" title="Limpiar chat" aria-label="Limpiar chat">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10l-.7 14H7.7L7 6Zm2.3 2 .45 10h4.5l.45-10H9.3ZM9 3h6l1 1h4v2H4V4h4l1-1Z"/></svg>
+            <button id="clearButton" class="icon-button" type="button" title="Eliminar conversación" aria-label="Eliminar conversación">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 7h14M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
             </button>
           </div>
         </header>
 
-        <!-- Dynamic Welcome Area (visible only when chat is empty) -->
-        <div id="welcomeContainer" class="welcome-container">
-          <div class="welcome-header">
-            <div class="welcome-eyebrow"><span></span> Reglamento · CBA · Datos en vivo</div>
-            <h1 class="welcome-title">La NBA, explicada<br><span>con evidencia.</span></h1>
-            <p class="welcome-subtitle">Consulta normativa oficial, convenio colectivo y datos actuales desde un único espacio de análisis.</p>
-            <div class="trust-row" aria-label="Fuentes disponibles">
-              <span>Reglamento 2025–26</span>
-              <span>CBA oficial</span>
-              <span>NBA Stats live</span>
-              <span>Documentos propios</span>
+        <div class="chat-scroll-wrap">
+          <div id="welcomeContainer" class="welcome-container">
+            <div class="welcome-inner">
+              <h2 class="welcome-title">Consulta normativa NBA o tus propios documentos</h2>
+              <p class="welcome-subtitle">Respuestas locales con citas a página, estadísticas en tiempo real y búsqueda híbrida en archivos PDF, TXT, Markdown o DOCX.</p>
+
+              <div class="suggestions-grid" id="suggestionsGrid">
+                <button class="suggestion-card" type="button" data-prompt="¿Qué diferencia hay entre una falta flagrante tipo 1 y tipo 2 y qué castigo conlleva cada una?">
+                  <span class="suggestion-label">Reglamento</span>
+                  <span class="suggestion-text">Diferencia y sanción entre flagrante tipo 1 y tipo 2</span>
+                </button>
+                <button class="suggestion-card" type="button" data-prompt="Explica el first apron y el second apron según el CBA.">
+                  <span class="suggestion-label">Convenio CBA</span>
+                  <span class="suggestion-text">Qué implican el first apron y el second apron</span>
+                </button>
+                <button class="suggestion-card" type="button" data-prompt="¿Quiénes son los 5 máximos anotadores de la liga esta temporada y qué promedios tienen?">
+                  <span class="suggestion-label">NBA Stats en vivo</span>
+                  <span class="suggestion-text">Cinco máximos anotadores de esta temporada</span>
+                </button>
+                <button class="suggestion-card" type="button" data-prompt="¿Qué dice el CBA sobre el salary cap?">
+                  <span class="suggestion-label">Límite salarial</span>
+                  <span class="suggestion-text">Cómo funciona el salary cap según el CBA vigente</span>
+                </button>
+              </div>
             </div>
           </div>
-          <div class="suggestions-grid" id="suggestionsGrid">
-            <button class="suggestion-card" type="button" data-prompt="¿Qué es una violación de pasos según las reglas NBA?">
-              <span class="suggestion-index">01</span>
-              <span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.5 9.2c4.8.2 9.3 4.7 9.5 11.5M20.5 14.8c-4.8-.2-9.3-4.7-9.5-11.5M7.3 4.4c2.4 3 7 4.8 12.2 4.2M4.5 15.4c5.2-.6 9.8 1.2 12.2 4.2"/></svg></span>
-              <div class="suggestion-content">
-                <h3>Reglas de Juego</h3>
-                <p>Qué constituye una violación de pasos según el reglamento oficial.</p>
-              </div>
-              <span class="suggestion-arrow">↗</span>
-            </button>
-            <button class="suggestion-card" type="button" data-prompt="¿Qué dice el CBA sobre el salary cap?">
-              <span class="suggestion-index">02</span>
-              <span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4z"/><path d="M7 7V5h10v2M8 11h8M8 14h5"/></svg></span>
-              <div class="suggestion-content">
-                <h3>Salary Cap</h3>
-                <p>Cómo funciona el límite salarial según el CBA vigente.</p>
-              </div>
-              <span class="suggestion-arrow">↗</span>
-            </button>
-            <button class="suggestion-card" type="button" data-prompt="Explica el first apron y el second apron según el CBA.">
-              <span class="suggestion-index">03</span>
-              <span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V9h3v10H5Zm6 0V4h3v15h-3Zm6 0v-7h3v7h-3Z"/></svg></span>
-              <div class="suggestion-content">
-                <h3>Aprons de Lujo</h3>
-                <p>Diferencias operativas entre el primer y segundo apron.</p>
-              </div>
-              <span class="suggestion-arrow">↗</span>
-            </button>
-            <button class="suggestion-card" type="button" data-prompt="¿Cuáles son las estadísticas de LeBron James esta temporada?">
-              <span class="suggestion-index">04</span>
-              <span class="suggestion-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.5 2-8 12h6L10.5 22l8-12h-6l1-8Z"/></svg></span>
-              <div class="suggestion-content">
-                <h3>Estadísticas Vivas</h3>
-                <p>Estadísticas y promedios actuales desde NBA Stats.</p>
-              </div>
-              <span class="suggestion-arrow">↗</span>
-            </button>
-          </div>
+
+          <div id="chatLog" class="chat-log" aria-live="polite"></div>
         </div>
 
-        <div id="chatLog" class="chat-log" aria-live="polite">
-          <!-- Chat messages go here -->
-        </div>
-
-        <!-- Sources drawer / carousel -->
         <details id="sourceContainer" class="source-container" style="display: none;">
-          <summary>Ver fuentes recuperadas (<span id="sourceCount">0</span>)</summary>
+          <summary>Fuentes recuperadas (<span id="sourceCount">0</span>)</summary>
           <div id="sourceRail" class="source-rail" aria-label="Fuentes recuperadas"></div>
         </details>
 
-        <!-- Floating Composer Box -->
         <div class="composer-container">
           <div id="activeDocBar" class="active-doc-bar" hidden>
-            <span id="activeDocLabel">Consultando documento</span>
-            <button id="clearActiveDocBtn" type="button" aria-label="Consultar todos los documentos">× Todos</button>
+            <span id="activeDocLabel">Filtrando documento</span>
+            <button id="clearActiveDocBtn" type="button" aria-label="Consultar todos los documentos">Ver todos</button>
           </div>
           <form id="chatForm" class="composer">
-            <span class="composer-badge" aria-hidden="true">AI</span>
-            <textarea id="questionInput" rows="1" placeholder="Pregunta sobre reglas, CBA o datos NBA…" aria-label="Escribe tu pregunta" required></textarea>
+            <textarea id="questionInput" rows="1" placeholder="Pregunta sobre normativa NBA o tus documentos..." aria-label="Escribe tu pregunta" required></textarea>
             <button id="stopButton" class="stop-button" type="button" title="Detener respuesta" aria-label="Detener respuesta" hidden>
               <span aria-hidden="true"></span>
             </button>
-            <button id="sendButton" type="submit" title="Enviar pregunta" aria-label="Enviar">
-              <svg class="send-icon" viewBox="0 0 24 24" width="24" height="24">
-                <path d="M2,21L23,12L2,3V10L17,12L2,14V21Z" />
+            <button id="sendButton" class="send-button" type="submit" title="Enviar pregunta" aria-label="Enviar">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </button>
           </form>
-
           <div class="composer-notes" aria-hidden="true">
-            <span>Enter para enviar · Shift + Enter para nueva línea</span>
-            <span>Respuestas trazables a fuentes oficiales</span>
-          </div>
-
-          <!-- Water counter inside composer container for clean layout -->
-          <div id="waterCounter" class="water-counter" aria-live="polite" style="display: none;">
-            <span class="water-counter-icon">💧</span>
-            <span class="water-counter-label">Sesión:</span>
-            <span id="waterCounterValue" class="water-counter-value">0 ml</span>
-            <span class="water-counter-sub">ahorrados vs. nube</span>
+            <span>Enter para enviar · Shift+Enter para nueva línea</span>
+            <span id="waterCounter" hidden><span id="waterCounterValue">0 ml</span></span>
           </div>
         </div>
       </section>
     </main>
-    <script src="/static/app.js?v=20261219-docs" defer></script>
+    <script src="/static/app.js?v=20261219-clean2" defer></script>
   </body>
 </html>

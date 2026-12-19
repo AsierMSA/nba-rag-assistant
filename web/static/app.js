@@ -168,10 +168,10 @@ function applyTheme(theme) {
   themeToggle.setAttribute("aria-pressed", String(isDark));
   themeToggle.setAttribute(
     "aria-label",
-    isDark ? "Activar modo claro" : "Activar modo noche",
+    isDark ? "Activar modo claro" : "Activar modo oscuro",
   );
   const label = themeToggle.querySelector(".theme-toggle-label");
-  if (label) label.textContent = isDark ? "Día" : "Noche";
+  if (label) label.textContent = isDark ? "Claro" : "Oscuro";
 }
 
 function initialTheme() {
@@ -326,7 +326,7 @@ function resetChatSurface() {
   const waterCounterValue = document.getElementById("waterCounterValue");
   if (waterCounterValue) waterCounterValue.textContent = "0 ml";
   totalWaterSavedMl = 0;
-  retrievalLine.textContent = "Listo para consultar";
+  retrievalLine.textContent = "Listo";
   updateFloatingLayout();
   checkChatState();
 }
@@ -469,17 +469,6 @@ function addMessage(role, text = "") {
 
   const article = document.createElement("article");
   article.className = `message ${role}`;
-
-  // Assistant Avatar
-  if (role === "assistant") {
-    const avatar = document.createElement("div");
-    avatar.className = "message-avatar";
-    const img = document.createElement("img");
-    img.src = "/static/nba-logo-on-transparent-background-free-vector.jpg";
-    img.alt = "NBA";
-    avatar.appendChild(img);
-    article.appendChild(avatar);
-  }
 
   const contentWrap = document.createElement("div");
   contentWrap.className = "message-content";
@@ -756,20 +745,29 @@ function appendApiTable(container, result, { maxRows = 8 } = {}) {
 
   const thead = document.createElement("thead");
   const headerRow = document.createElement("tr");
+  const sampleRows = result.rows.slice(0, maxRows);
+  const numericFields = new Set(
+    fields.filter((field) =>
+      sampleRows.some((row) => row[field] !== "" && row[field] !== null && row[field] !== undefined)
+      && sampleRows.every((row) => row[field] === "" || row[field] === null || row[field] === undefined || Number.isFinite(Number(row[field]))),
+    ),
+  );
   for (const field of fields) {
     const th = document.createElement("th");
     th.textContent = field;
+    if (numericFields.has(field)) th.className = "num";
     headerRow.appendChild(th);
   }
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  for (const row of result.rows.slice(0, maxRows)) {
+  for (const row of sampleRows) {
     const tr = document.createElement("tr");
     for (const field of fields) {
       const td = document.createElement("td");
       td.textContent = row[field] ?? "";
+      if (numericFields.has(field)) td.className = "num";
       tr.appendChild(td);
     }
     tbody.appendChild(tr);
@@ -799,7 +797,7 @@ function renderSources(contexts = [], apiResults = []) {
     card.className = "source-card";
     const header = document.createElement("header");
     const title = document.createElement("strong");
-    title.textContent = `[Fuente ${context.index}] ${context.source_file}`;
+    title.textContent = `[Fuente ${context.index}] ${formatSourceName(context.source_file)}`;
     const pages = document.createElement("span");
     pages.textContent = `p. ${context.page_start}-${context.page_end}`;
     const preview = document.createElement("p");
@@ -816,11 +814,18 @@ function renderSources(contexts = [], apiResults = []) {
 
 function formatDuration(seconds) {
   const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-  if (safeSeconds < 1) {
-    return "menos de 1 segundo";
+  if (safeSeconds < 0.1) {
+    return "<0.1 s";
   }
-  const rounded = Math.round(safeSeconds);
-  return `${rounded} ${rounded === 1 ? "segundo" : "segundos"}`;
+  if (safeSeconds < 10) {
+    return `${safeSeconds.toFixed(1)} s`;
+  }
+  return `${Math.round(safeSeconds)} s`;
+}
+
+function formatChunkCount(count) {
+  const n = Number(count) || 0;
+  return `${n} ${n === 1 ? "chunk" : "chunks"}`;
 }
 
 function formatWh(value) {
@@ -853,12 +858,12 @@ function getEcoSavingsText(impact) {
 
   if (waterSaved > 0) {
     const ml = (waterSaved * 1000).toFixed(0);
-    return `🌿 Esta consulta: +${ml} ml de agua ahorrados vs. la nube.`;
+    return `Estimación local: ~${ml} ml de agua menos vs. nube.`;
   } else if (co2Saved > 0) {
     const mg = (co2Saved * 1000).toFixed(0);
-    return `🌿 Esta consulta: ${mg} mg de CO2e ahorrados.`;
+    return `Estimación local: ~${mg} mg CO2e menos.`;
   }
-  return "🌿 Consulta local de bajo impacto.";
+  return "Ejecución local.";
 }
 
 function addWaterSaving(impact) {
@@ -878,12 +883,6 @@ function addWaterSaving(impact) {
     : `${totalWaterSavedMl} ml`;
 
   valueEl.textContent = display;
-  counterEl.style.display = "flex";
-
-  // Bump animation
-  counterEl.classList.remove("water-counter-bump");
-  void counterEl.offsetWidth;
-  counterEl.classList.add("water-counter-bump");
 }
 
 function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) {
@@ -912,9 +911,15 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   const timing = document.createElement("div");
   timing.className = "answer-timing";
   const timingParts = [`Total ${formatDuration(elapsedSeconds)}`];
-  if (apiSeconds !== null && apiSeconds > 0) timingParts.push(`NBA API ${formatDuration(apiSeconds)}`);
-  if (retrievalSeconds !== null) timingParts.push(`búsqueda ${formatDuration(retrievalSeconds)}`);
-  if (generationSeconds !== null) timingParts.push(`respuesta ${formatDuration(generationSeconds)}`);
+  if (apiResults.length > 0 && apiSeconds !== null) {
+    timingParts.push(`NBA API ${formatDuration(apiSeconds)}`);
+  }
+  if (contexts.length > 0 && retrievalSeconds !== null) {
+    timingParts.push(`búsqueda ${formatDuration(retrievalSeconds)}`);
+  }
+  if (generationSeconds !== null && generationSeconds >= 0.05) {
+    timingParts.push(`generación ${formatDuration(generationSeconds)}`);
+  }
   timing.textContent = timingParts.join(" · ");
   footer.appendChild(timing);
 
@@ -1033,7 +1038,7 @@ function renderUserDocs(userDocs = []) {
     const nameEl = document.createElement("strong");
     nameEl.textContent = formatSourceName(doc.source_file);
     const metaEl = document.createElement("span");
-    metaEl.textContent = `${doc.chunks ?? 0} chunks`;
+    metaEl.textContent = formatChunkCount(doc.chunks ?? 0);
     selectBtn.append(nameEl, metaEl);
     selectBtn.addEventListener("click", () => {
       const nextDoc = selectedUserDoc === doc.source_file ? null : doc.source_file;
@@ -1084,50 +1089,33 @@ function renderStatus(data) {
   const backend = data.vector_backend === "qdrant" ? "Qdrant" : "SQLite";
   const usingQdrant = data.vector_backend === "qdrant" && data.qdrant_count != null;
   const visibleChunks = usingQdrant ? qdrantCount : chunkCount;
-  
-  statusLine.textContent = `Índice: ${backend} (${visibleChunks} chunks)`;
+
+  statusLine.textContent = `${visibleChunks} chunks · ${backend}`;
   indexStats.replaceChildren();
 
-  // Impact summary in sidebar (simplified)
-  const assumptions = data.impact_assumptions ?? {};
-  const impactCard = document.createElement("div");
-  impactCard.className = "impact-summary-card";
-  impactCard.innerHTML = `
-    <div class="eco-leaf">🍃</div>
-    <div class="impact-info">
-      <strong>Impacto Local</strong>
-      <span>${assumptions.local_active_watts ?? 75}W activos</span>
-      <small>Ahorro vs Cloud: ${formatWater(assumptions.frontier_water_l_low ?? 0.01)} - ${formatWater(assumptions.frontier_water_l_high ?? 0.05)} agua/query</small>
-    </div>
-  `;
-  indexStats.appendChild(impactCard);
-
-  // Documents list
   const sourceRows = usingQdrant && data.qdrant_sources?.length
     ? data.qdrant_sources
     : data.sources ?? [];
 
   renderUserDocs(sourceRows.filter((source) => source.source_kind === "user"));
-  
-  if (sourceRows.length > 0) {
-    const docsHeader = document.createElement("h3");
-    docsHeader.textContent = "Documentos";
-    docsHeader.className = "sidebar-subtitle";
-    indexStats.appendChild(docsHeader);
-    
-    for (const source of sourceRows) {
-      const row = document.createElement("div");
-      row.className = "source-chip-compact";
-      const strong = document.createElement("strong");
-      strong.textContent = formatSourceName(source.source_file);
-      const span = document.createElement("span");
-      span.textContent = source.source_kind === "user"
-        ? `Propio · ${source.chunks ?? 0}`
-        : `${source.chunks ?? 0} chunks`;
-      row.append(strong, span);
-      indexStats.appendChild(row);
-    }
+
+  const corpusRows = sourceRows.filter((source) => source.source_kind !== "user");
+  for (const source of corpusRows) {
+    const row = document.createElement("div");
+    row.className = "index-source-row";
+    const strong = document.createElement("strong");
+    strong.textContent = formatSourceName(source.source_file);
+    const span = document.createElement("span");
+    span.textContent = `${source.chunks ?? 0}`;
+    row.append(strong, span);
+    indexStats.appendChild(row);
   }
+
+  const assumptions = data.impact_assumptions ?? {};
+  const metaLine = document.createElement("div");
+  metaLine.className = "index-meta-line";
+  metaLine.textContent = `Local · ~${assumptions.local_active_watts ?? 75} W estimados`;
+  indexStats.appendChild(metaLine);
 }
 
 async function loadStatus() {
@@ -1200,10 +1188,19 @@ function updateMeta(meta) {
   };
   const source = sourceLabels[meta.source_preference] || meta.source_preference || "auto";
   const focusedDoc = meta.source_file ? ` · ${formatSourceName(meta.source_file)}` : "";
-  const model = meta.model ? ` · ${meta.model}` : "";
-  const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
-  const retrieval = meta.retrieval_seconds != null ? ` · búsqueda ${formatDuration(meta.retrieval_seconds)}` : "";
-  retrievalLine.textContent = `${source}${focusedDoc} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
+  const parts = [source + focusedDoc];
+  if (meta.api_results?.length) {
+    parts.push("NBA Stats");
+  } else if (meta.total_chunks) {
+    parts.push(formatChunkCount(meta.total_chunks));
+  }
+  if (meta.model && !meta.api_results?.length) {
+    parts.push(meta.model);
+  }
+  if (meta.retrieval_seconds != null && meta.contexts?.length) {
+    parts.push(formatDuration(meta.retrieval_seconds));
+  }
+  retrievalLine.textContent = parts.join(" · ");
   renderSources(meta.contexts ?? [], meta.api_results ?? []);
 }
 
@@ -1222,7 +1219,7 @@ async function uploadDocument() {
   formData.append("embedding_model", embeddingInput.value.trim() || "google:auto-free");
   setUploadBusy(true);
   if (uploadStatus) {
-    uploadStatus.textContent = `Indexando ${files.length} archivo${files.length === 1 ? "" : "s"} en Qdrant...`;
+    uploadStatus.textContent = `Indexando ${files.length} archivo${files.length === 1 ? "" : "s"}...`;
   }
 
   try {
@@ -1254,7 +1251,7 @@ async function uploadDocument() {
         const doc = data.document || {};
         uploadStatus.textContent = doc.unchanged
           ? `${doc.filename || files[0].name}: ya estaba indexado. Fuente: Documentos subidos.`
-          : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados. Fuente activa.`;
+          : `${doc.filename || files[0].name}: ${formatChunkCount(doc.chunks || 0)} indexados.`;
         sourceSelect.value = "user";
         if (doc.source_file) {
           selectedUserDoc = doc.source_file;
@@ -1349,6 +1346,11 @@ async function ask(question) {
           );
         } else if (event.type === "done") {
           clearThinking(assistantBody);
+          if (currentMeta.source_preference) {
+            updateMeta(currentMeta);
+          } else {
+            retrievalLine.textContent = "Listo";
+          }
           renderAnswerActions(assistantBody, answer);
           renderAnswerFooter(
             assistantBody,
