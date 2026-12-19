@@ -293,6 +293,7 @@ def qdrant_count(
     collection: str = QDRANT_COLLECTION,
     embedding_model: str | None = None,
     source_preference: str | None = None,
+    source_file: str | None = None,
 ) -> int:
     _, qmodels, _ = _require_qdrant()
     client = qdrant_client()
@@ -309,6 +310,13 @@ def qdrant_count(
             qmodels.FieldCondition(
                 key="source_kind",
                 match=qmodels.MatchValue(value=source_preference),
+            )
+        )
+    if source_file:
+        conditions.append(
+            qmodels.FieldCondition(
+                key="source_file",
+                match=qmodels.MatchValue(value=source_file),
             )
         )
     filt = qmodels.Filter(must=conditions) if conditions else None
@@ -382,6 +390,7 @@ def qdrant_search_candidates(
     source_preference: str | None,
     embedding_model: str,
     collection: str = QDRANT_COLLECTION,
+    source_file: str | None = None,
 ) -> list[ChunkRecord]:
     _, qmodels, _ = _require_qdrant()
     client = qdrant_client()
@@ -396,6 +405,13 @@ def qdrant_search_candidates(
             qmodels.FieldCondition(
                 key="source_kind",
                 match=qmodels.MatchValue(value=source_preference),
+            )
+        )
+    if source_file:
+        must.append(
+            qmodels.FieldCondition(
+                key="source_file",
+                match=qmodels.MatchValue(value=source_file),
             )
         )
     filt = qmodels.Filter(must=must)

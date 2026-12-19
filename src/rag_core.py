@@ -65,6 +65,7 @@ from ragcore.sqlite_store import (  # noqa: F401
     clear_chunks,
     delete_document_chunks,
     delete_documents_not_in,
+    delete_user_document_fts,
     ensure_data_dir,
     fetch_all_chunks,
     fetch_document_states,
@@ -73,8 +74,11 @@ from ragcore.sqlite_store import (  # noqa: F401
     init_db,
     replace_document_chunks,
     search_chunks_fts,
+    search_user_chunks_fts,
     store_chunks,
     upsert_document_state,
+    upsert_user_chunks_fts,
+    user_document_fts_exists,
 )
 from ragcore.impact import estimate_query_impact, impact_assumptions  # noqa: F401
 
@@ -661,6 +665,7 @@ def retrieve_context(
     fts_candidates: int = FTS_CANDIDATES,
     rrf_k: int = RRF_K,
     vector_backend: str = DEFAULT_VECTOR_BACKEND,
+    source_file: str | None = None,
 ) -> RetrievalResult:
     if top_k <= 0:
         raise RagError("top_k debe ser mayor que cero.")
@@ -682,7 +687,11 @@ def retrieve_context(
         raise RagError("rrf_k debe ser mayor que cero.")
 
     resolved_backend = resolve_vector_backend(vector_backend)
-    source_preference = detect_source_preference(question) if source == "auto" else source
+    normalized_source_file = (source_file or "").strip() or None
+    if normalized_source_file and source_kind_for_file(normalized_source_file) == "user":
+        source_preference = "user"
+    else:
+        source_preference = detect_source_preference(question) if source == "auto" else source
     retrieval_question = build_retrieval_query(question, source_preference)
     definition_context = None
     if source_preference != "user":
@@ -736,6 +745,39 @@ def retrieve_context(
                 "Arráncalo o usa vector_backend=sqlite."
             )
         resolved_embedding_model = resolve_embedding_model(embedding_model, prefer_indexed=False)
+        if source_preference == "user":
+            matching_user_chunks = qdrant_count(
+                embedding_model=resolved_embedding_model,
+                source_preference="user",
+                source_file=normalized_source_file,
+            )
+            if matching_user_chunks == 0:
+                any_user_chunks = qdrant_count(
+                    source_preference="user",
+                    source_file=normalized_source_file,
+                )
+                if any_user_chunks == 0:
+                    return RetrievalResult(
+                        source_preference=source_preference,
+                        retrieval_question=retrieval_question,
+                        contexts=[],
+                        total_chunks=0,
+                    )
+                user_models = sorted(
+                    {
+                        str(item.get("embedding_model") or "").strip()
+                        for item in qdrant_source_stats()
+                        if item.get("source_kind") == "user"
+                        and (not normalized_source_file or item.get("source_file") == normalized_source_file)
+                        and str(item.get("embedding_model") or "").strip()
+                    }
+                )
+                models_hint = ", ".join(user_models) if user_models else "otro modelo"
+                raise RagError(
+                    "Tus documentos subidos están indexados con otro modelo de embeddings "
+                    f"({models_hint}) distinto al seleccionado ({resolved_embedding_model}). "
+                    "Selecciona el mismo modelo en Opciones avanzadas o vuelve a subir el archivo."
+                )
     else:
         resolved_embedding_model = resolve_embedding_model(
             embedding_model,
@@ -750,19 +792,28 @@ def retrieve_context(
         model=resolved_embedding_model,
     )
     hybrid_fts_candidates = []
-    if enable_hybrid_retrieval and fts_candidates > 0 and source_preference != "user":
-        hybrid_fts_candidates = search_chunks_fts(
-            retrieval_question,
-            limit=fts_candidates,
-            source_preference=source_preference,
-            db_path=db_path,
-        )
+    if enable_hybrid_retrieval and fts_candidates > 0:
+        if source_preference == "user":
+            hybrid_fts_candidates = search_user_chunks_fts(
+                retrieval_question,
+                limit=fts_candidates,
+                source_file=normalized_source_file,
+                db_path=db_path,
+            )
+        else:
+            hybrid_fts_candidates = search_chunks_fts(
+                retrieval_question,
+                limit=fts_candidates,
+                source_preference=source_preference,
+                db_path=db_path,
+            )
     if resolved_backend == "qdrant":
         candidates = qdrant_search_candidates(
             question_embedding=question_embedding,
             limit=max(top_k, preselect_candidates),
             source_preference=source_preference,
             embedding_model=resolved_embedding_model,
+            source_file=normalized_source_file,
         )
         if hybrid_fts_candidates:
             candidates = reciprocal_rank_fusion(
@@ -772,6 +823,7 @@ def retrieve_context(
         total_chunks = qdrant_count(
             embedding_model=resolved_embedding_model,
             source_preference=source_preference,
+            source_file=normalized_source_file,
         )
         selected = rank_chunks(
             question=retrieval_question,

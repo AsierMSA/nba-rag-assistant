@@ -22,6 +22,7 @@ class ApiModuleTests(unittest.TestCase):
         self.assertIn("/api/status", paths)
         self.assertIn("/api/models", paths)
         self.assertIn("/api/ask-stream", paths)
+        self.assertIn("/api/documents", paths)
         self.assertIn("/api/documents/upload", paths)
         self.assertIn("/api/documents/upload-batch", paths)
 

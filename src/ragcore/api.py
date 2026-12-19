@@ -32,6 +32,7 @@ from rag_core import (
     answer_with_context_stream,
     chunk_pages,
     compress_chunk_for_question,
+    delete_user_document_fts,
     document_to_pages,
     embed_texts,
     estimate_query_impact,
@@ -42,6 +43,7 @@ from rag_core import (
     ollama_runtime_config,
     qdrant_count,
     qdrant_delete_source_versions,
+    qdrant_delete_sources,
     qdrant_ensure_payload_indexes,
     qdrant_is_available,
     qdrant_source_stats,
@@ -51,6 +53,8 @@ from rag_core import (
     resolve_embedding_model,
     response_profile_catalog,
     retrieve_context,
+    upsert_user_chunks_fts,
+    user_document_fts_exists,
 )
 from ragcore.config import PROJECT_ROOT
 from ragcore.nba_tools import (
@@ -92,6 +96,7 @@ class AskRequest(BaseModel):
     mode: str = Field(default="answer")
     response_profile: str = Field(default="normal", alias="responseProfile")
     source: str = Field(default="auto")
+    source_file: str | None = Field(default=None, alias="sourceFile", max_length=260)
     top_k: int | None = Field(default=None, alias="topK")
     max_chunk_chars: int | None = Field(default=None, alias="maxChunkChars")
     max_predict: int | None = Field(default=None, alias="maxPredict")
@@ -218,21 +223,52 @@ def chunk_to_dict(index: int, question: str, chunk, max_chars: int) -> dict:
 
 def user_document_requested(question: str) -> bool:
     lowered = normalize_query(question)
+    if any(term in lowered for term in ("cba", "reglamento nba", "playing rules", "convenio colectivo")):
+        return False
     user_doc_terms = (
         "documento subido",
         "documentos subidos",
+        "documentos propios",
         "archivo subido",
         "archivos subidos",
         "pdf subido",
         "mi documento",
+        "mis documentos",
         "mi archivo",
         "el documento que subi",
         "el documento que subí",
         "lo que he subido",
         "lo que subi",
         "lo que subí",
+        "este documento",
+        "este pdf",
+        "este archivo",
+        "archivo adjunto",
+        "documento adjunto",
+        "segun el pdf",
+        "según el pdf",
+        "segun el archivo",
+        "según el archivo",
+        "en el pdf",
+        "en el archivo",
+        "el docx",
+        "uploaded document",
+        "my document",
+        "my file",
+        "attached file",
+        "attached pdf",
     )
     return any(term in lowered for term in user_doc_terms)
+
+
+def safe_user_source_file(source_file: str) -> str:
+    candidate = (source_file or "").strip()
+    if not candidate.startswith("user/"):
+        raise RagError("Solo se pueden gestionar documentos propios (prefijo user/).")
+    name = candidate.removeprefix("user/")
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise RagError("Nombre de documento propio no valido.")
+    return f"user/{name}"
 
 
 def safe_upload_name(filename: str) -> str:
@@ -308,6 +344,26 @@ def index_user_document(
         chunk_overlap=DEFAULT_CHUNK_OVERLAP,
         expected_chunks=len(chunk_tuples),
     ):
+        try:
+            if not user_document_fts_exists(source_file, document_version=document_version):
+                fts_chunks = [
+                    ChunkRecord(
+                        source_file=source_file,
+                        page_start=page_start,
+                        page_end=page_end,
+                        chunk_index=chunk_index,
+                        content=content,
+                        embedding=[],
+                    )
+                    for chunk_index, page_start, page_end, content in chunk_tuples
+                ]
+                upsert_user_chunks_fts(
+                    source_file,
+                    fts_chunks,
+                    document_version=document_version,
+                )
+        except Exception:  # noqa: BLE001
+            pass
         return {
             "source_file": source_file,
             "filename": document_name,
@@ -358,16 +414,28 @@ def index_user_document(
     )
     cleanup_warning = ""
     try:
+        upsert_user_chunks_fts(
+            source_file,
+            chunks,
+            document_version=document_version,
+        )
+    except Exception as exc:  # noqa: BLE001
+        cleanup_warning = (
+            "El documento se indexo en Qdrant, pero no se pudo actualizar "
+            f"el indice lexico auxiliar FTS5: {exc}"
+        )
+    try:
         qdrant_delete_source_versions(
             source_file,
             keep_version=document_version,
             collection=QDRANT_COLLECTION,
         )
     except Exception as exc:  # noqa: BLE001
-        cleanup_warning = (
+        extra_warning = (
             "La nueva version esta indexada, pero no se pudieron limpiar "
             f"versiones anteriores: {exc}"
         )
+        cleanup_warning = f"{cleanup_warning} {extra_warning}".strip()
     invalidate_status_cache()
     return {
         "source_file": source_file,
@@ -741,7 +809,11 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
             response_profile = "normal"
         profile_config = profile_catalog.get(response_profile, profile_catalog["normal"])
         source = payload.source.strip() or "auto"
-        if source == "auto" and user_document_requested(effective_question):
+        selected_source_file: str | None = None
+        if payload.source_file and payload.source_file.strip():
+            selected_source_file = safe_user_source_file(payload.source_file)
+            source = "user"
+        elif source == "auto" and user_document_requested(effective_question):
             source = "user"
         if source == "user" and mode == "compare":
             mode = "answer"
@@ -834,6 +906,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 doc_question,
                 top_k=top_k,
                 source=source,
+                source_file=selected_source_file,
                 embedding_model=embedding_model,
                 max_chunk_chars=max_chunk_chars,
                 **extra_kwargs,
@@ -850,6 +923,7 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 "mode": mode,
                 "response_profile": response_profile,
                 "source_preference": source_preference,
+                "source_file": selected_source_file,
                 "original_question": question,
                 "effective_question": effective_question,
                 "conversation_used": effective_question != question,
@@ -876,6 +950,29 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
                 generation_seconds=0.0,
                 embedding_model=embedding_model,
                 used_api=bool(api_results),
+            )
+            return
+
+        if source == "user" and not contexts:
+            if total_chunks == 0:
+                message = (
+                    "Aún no hay documentos propios indexados. Sube un PDF, TXT, Markdown "
+                    "o DOCX desde el panel «Documentos propios» y vuelve a preguntar."
+                )
+            else:
+                message = (
+                    "No encontré fragmentos relevantes en tus documentos subidos para "
+                    "responder esa pregunta. Prueba a reformularla o a incluir términos del texto."
+                )
+            yield ndjson_event({"type": "token", "token": message})
+            elapsed_seconds = time.perf_counter() - started_at
+            yield done_event(
+                elapsed_seconds=elapsed_seconds,
+                retrieval_elapsed=retrieval_elapsed,
+                api_elapsed=api_elapsed,
+                generation_seconds=0.0,
+                embedding_model=embedding_model,
+                used_api=False,
             )
             return
 
@@ -997,6 +1094,50 @@ async def api_health() -> dict[str, str]:
 @app.get("/api/models", tags=["runtime"])
 async def api_models() -> dict:
     return model_catalog()
+
+
+@app.get("/api/documents", tags=["rag"], summary="Listar documentos propios indexados")
+async def api_list_user_documents() -> dict:
+    if not qdrant_is_available(timeout=0.4):
+        return {"documents": [], "qdrant_available": False}
+    sources = qdrant_source_stats(collection=QDRANT_COLLECTION)
+    documents = [item for item in sources if item.get("source_kind") == "user"]
+    return {"documents": documents, "qdrant_available": True}
+
+
+@app.delete("/api/documents", tags=["rag"], summary="Eliminar un documento propio indexado")
+async def api_delete_user_document(source_file: str) -> dict:
+    try:
+        validated = safe_user_source_file(source_file)
+    except RagError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not qdrant_is_available(timeout=0.6):
+        raise HTTPException(
+            status_code=503,
+            detail=f"Qdrant no esta disponible en {QDRANT_URL}.",
+        )
+
+    qdrant_delete_sources([validated], collection=QDRANT_COLLECTION)
+    fts_deleted = 0
+    try:
+        fts_deleted = delete_user_document_fts(validated)
+    except Exception:  # noqa: BLE001
+        fts_deleted = 0
+    local_name = validated.removeprefix("user/")
+    local_path = (UPLOAD_DIR / local_name).resolve()
+    upload_root = UPLOAD_DIR.resolve()
+    local_deleted = False
+    if local_path.parent == upload_root and local_path.exists():
+        local_path.unlink(missing_ok=True)
+        local_deleted = True
+    invalidate_status_cache()
+    return {
+        "ok": True,
+        "source_file": validated,
+        "fts_deleted": fts_deleted,
+        "local_deleted": local_deleted,
+    }
 
 
 @app.post("/api/documents/upload", tags=["rag"])

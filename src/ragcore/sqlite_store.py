@@ -21,6 +21,8 @@ from .config import (
 from .models import ChunkRecord, DocumentState
 
 FTS_TABLE = "chunks_fts"
+USER_CHUNKS_TABLE = "user_chunks"
+USER_FTS_TABLE = "user_chunks_fts"
 
 
 def sqlite_supports_fts5(conn: sqlite3.Connection) -> bool:
@@ -485,6 +487,200 @@ def search_chunks_fts(
         if len(results) >= limit:
             break
     return results
+
+
+def ensure_user_fts_tables(conn: sqlite3.Connection) -> bool:
+    if not sqlite_supports_fts5(conn):
+        return False
+    conn.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {USER_CHUNKS_TABLE} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_file TEXT NOT NULL,
+            page_start INTEGER NOT NULL,
+            page_end INTEGER NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            document_version TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        f"CREATE INDEX IF NOT EXISTS idx_{USER_CHUNKS_TABLE}_source ON {USER_CHUNKS_TABLE}(source_file)"
+    )
+    fts_exists = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (USER_FTS_TABLE,),
+    ).fetchone()
+    if not fts_exists:
+        conn.execute(
+            f"""
+            CREATE VIRTUAL TABLE {USER_FTS_TABLE} USING fts5(
+                content,
+                source_file,
+                content='{USER_CHUNKS_TABLE}',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            )
+            """
+        )
+    return True
+
+
+def upsert_user_chunks_fts(
+    source_file: str,
+    chunks: list[ChunkRecord],
+    document_version: str = "",
+    db_path: Path = DB_PATH,
+) -> int:
+    """Reemplaza de forma atomica los fragmentos FTS5 de un documento subido."""
+    ensure_data_dir()
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        if not ensure_user_fts_tables(conn):
+            return 0
+        old_rows = conn.execute(
+            f"SELECT id, content, source_file FROM {USER_CHUNKS_TABLE} WHERE source_file = ?",
+            (source_file,),
+        ).fetchall()
+        for row_id, content, sf in old_rows:
+            conn.execute(
+                f"INSERT INTO {USER_FTS_TABLE}({USER_FTS_TABLE}, rowid, content, source_file) VALUES('delete', ?, ?, ?)",
+                (row_id, content, sf),
+            )
+        conn.execute(
+            f"DELETE FROM {USER_CHUNKS_TABLE} WHERE source_file = ?",
+            (source_file,),
+        )
+        for chunk in chunks:
+            cursor = conn.execute(
+                f"""
+                INSERT INTO {USER_CHUNKS_TABLE} (
+                    source_file, page_start, page_end, chunk_index, content, document_version
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    source_file,
+                    int(chunk.page_start),
+                    int(chunk.page_end),
+                    int(chunk.chunk_index),
+                    chunk.content,
+                    document_version,
+                ),
+            )
+            conn.execute(
+                f"INSERT INTO {USER_FTS_TABLE}(rowid, content, source_file) VALUES (?, ?, ?)",
+                (cursor.lastrowid, chunk.content, source_file),
+            )
+    return len(chunks)
+
+
+def delete_user_document_fts(source_file: str, db_path: Path = DB_PATH) -> int:
+    if not db_path.exists():
+        return 0
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        if not ensure_user_fts_tables(conn):
+            return 0
+        old_rows = conn.execute(
+            f"SELECT id, content, source_file FROM {USER_CHUNKS_TABLE} WHERE source_file = ?",
+            (source_file,),
+        ).fetchall()
+        for row_id, content, sf in old_rows:
+            conn.execute(
+                f"INSERT INTO {USER_FTS_TABLE}({USER_FTS_TABLE}, rowid, content, source_file) VALUES('delete', ?, ?, ?)",
+                (row_id, content, sf),
+            )
+        conn.execute(
+            f"DELETE FROM {USER_CHUNKS_TABLE} WHERE source_file = ?",
+            (source_file,),
+        )
+    return len(old_rows)
+
+
+def user_document_fts_exists(
+    source_file: str,
+    document_version: str = "",
+    db_path: Path = DB_PATH,
+) -> bool:
+    if not db_path.exists():
+        return False
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if USER_CHUNKS_TABLE not in tables:
+            return False
+        if document_version:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM {USER_CHUNKS_TABLE} WHERE source_file = ? AND document_version = ?",
+                (source_file, document_version),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                f"SELECT COUNT(*) FROM {USER_CHUNKS_TABLE} WHERE source_file = ?",
+                (source_file,),
+            ).fetchone()
+    return bool(row and row[0] > 0)
+
+
+def search_user_chunks_fts(
+    query: str,
+    limit: int,
+    source_file: str | None = None,
+    db_path: Path = DB_PATH,
+) -> list[ChunkRecord]:
+    if limit <= 0 or not db_path.exists():
+        return []
+    match_query = fts_query_for_text(query)
+    if not match_query:
+        return []
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if USER_CHUNKS_TABLE not in tables or USER_FTS_TABLE not in tables:
+            return []
+        try:
+            if source_file:
+                rows = conn.execute(
+                    f"""
+                    SELECT c.source_file, c.page_start, c.page_end, c.chunk_index, c.content, bm25({USER_FTS_TABLE}) AS rank
+                    FROM {USER_FTS_TABLE}
+                    JOIN {USER_CHUNKS_TABLE} c ON c.id = {USER_FTS_TABLE}.rowid
+                    WHERE {USER_FTS_TABLE} MATCH ? AND c.source_file = ?
+                    ORDER BY rank
+                    LIMIT ?
+                    """,
+                    (match_query, source_file, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"""
+                    SELECT c.source_file, c.page_start, c.page_end, c.chunk_index, c.content, bm25({USER_FTS_TABLE}) AS rank
+                    FROM {USER_FTS_TABLE}
+                    JOIN {USER_CHUNKS_TABLE} c ON c.id = {USER_FTS_TABLE}.rowid
+                    WHERE {USER_FTS_TABLE} MATCH ?
+                    ORDER BY rank
+                    LIMIT ?
+                    """,
+                    (match_query, int(limit)),
+                ).fetchall()
+        except sqlite3.DatabaseError:
+            return []
+
+    return [
+        ChunkRecord(
+            source_file=row[0],
+            page_start=row[1],
+            page_end=row[2],
+            chunk_index=row[3],
+            content=row[4],
+            embedding=[],
+            score=0.0,
+        )
+        for row in rows
+    ]
 
 
 def index_signature(db_path: Path = DB_PATH) -> tuple[str, int, int]:

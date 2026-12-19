@@ -411,6 +411,110 @@ class UserDocumentTests(unittest.TestCase):
         )
         self.assertEqual(ranked[0].chunk_index, 1)
 
+    def test_user_chunks_fts_accent_insensitive_search_and_delete(self) -> None:
+        from ragcore.sqlite_store import (
+            delete_user_document_fts,
+            search_user_chunks_fts,
+            upsert_user_chunks_fts,
+            user_document_fts_exists,
+        )
+
+        db_path = temporary_test_path(".db")
+        try:
+            chunks = [
+                ChunkRecord(
+                    "user/politica.md",
+                    1,
+                    1,
+                    0,
+                    "Document: politica\n\nLa política de conciliación incluye 3 días de teletrabajo.",
+                    [],
+                ),
+                ChunkRecord(
+                    "user/cv_marta.txt",
+                    1,
+                    1,
+                    0,
+                    "Document: cv marta\n\nCoordinación logística con SKU-4821 y gestión ágil.",
+                    [],
+                ),
+            ]
+            upsert_user_chunks_fts("user/politica.md", [chunks[0]], document_version="v1", db_path=db_path)
+            upsert_user_chunks_fts("user/cv_marta.txt", [chunks[1]], document_version="v1", db_path=db_path)
+            self.assertTrue(user_document_fts_exists("user/politica.md", document_version="v1", db_path=db_path))
+
+            hits = search_user_chunks_fts("politica conciliacion", limit=5, db_path=db_path)
+            self.assertEqual([hit.source_file for hit in hits], ["user/politica.md"])
+
+            scoped = search_user_chunks_fts(
+                "SKU-4821 gestion",
+                limit=5,
+                source_file="user/cv_marta.txt",
+                db_path=db_path,
+            )
+            self.assertEqual([hit.source_file for hit in scoped], ["user/cv_marta.txt"])
+
+            deleted = delete_user_document_fts("user/politica.md", db_path=db_path)
+            self.assertEqual(deleted, 1)
+            self.assertFalse(user_document_fts_exists("user/politica.md", db_path=db_path))
+        finally:
+            db_path.unlink(missing_ok=True)
+
+    def test_safe_user_source_file_rejects_traversal_and_non_user_docs(self) -> None:
+        self.assertEqual(api.safe_user_source_file("user/informe.pdf"), "user/informe.pdf")
+        for invalid in ("CBA_removed.pdf", "user/../secret.txt", "user/sub/doc.pdf", "uploads/a.txt"):
+            with self.assertRaises(api.RagError):
+                api.safe_user_source_file(invalid)
+
+    def test_delete_user_document_endpoint_cleans_qdrant_fts_and_local_copy(self) -> None:
+        target = api.UPLOAD_DIR / "tmp_delete_test.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("hola", encoding="utf-8")
+        try:
+            with (
+                patch.object(api, "qdrant_is_available", return_value=True),
+                patch.object(api, "qdrant_delete_sources") as mock_qdrant_delete,
+                patch.object(api, "delete_user_document_fts", return_value=2) as mock_fts_delete,
+            ):
+                result = asyncio.run(api.api_delete_user_document("user/tmp_delete_test.txt"))
+        finally:
+            target.unlink(missing_ok=True)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["fts_deleted"], 2)
+        self.assertTrue(result["local_deleted"])
+        mock_qdrant_delete.assert_called_once()
+        mock_fts_delete.assert_called_once_with("user/tmp_delete_test.txt")
+
+    def test_user_document_requested_handles_general_phrases_without_hijacking_cba(self) -> None:
+        self.assertTrue(api.user_document_requested("Resume este PDF"))
+        self.assertTrue(api.user_document_requested("Según el archivo adjunto, ¿cuál es el plazo?"))
+        self.assertFalse(api.user_document_requested("¿Qué dice el documento del CBA sobre el salary cap?"))
+
+    def test_retrieve_context_user_reports_embedding_model_mismatch(self) -> None:
+        def fake_count(collection=None, embedding_model=None, source_preference=None, source_file=None):
+            return 0 if embedding_model else 3
+
+        with (
+            patch.object(rag_core, "resolve_vector_backend", return_value="qdrant"),
+            patch.object(rag_core, "qdrant_is_available", return_value=True),
+            patch.object(rag_core, "resolve_embedding_model", return_value="nomic-embed-text"),
+            patch.object(rag_core, "qdrant_count", side_effect=fake_count),
+            patch.object(
+                rag_core,
+                "qdrant_source_stats",
+                return_value=[
+                    {
+                        "source_file": "user/doc.pdf",
+                        "source_kind": "user",
+                        "embedding_model": "google:gemini-embedding-001",
+                    }
+                ],
+            ),
+        ):
+            with self.assertRaisesRegex(rag_core.RagError, "google:gemini-embedding-001"):
+                rag_core.retrieve_context("Resume el documento", source="user")
+
 
 if __name__ == "__main__":
     unittest.main()
