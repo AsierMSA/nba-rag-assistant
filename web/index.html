@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=20260713-history">
+    <link rel="stylesheet" href="/static/style.css?v=20261219-docs">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   </head>
   <body>
@@ -89,7 +89,8 @@
             <input id="documentInput" type="file" accept=".pdf,.txt,.md,.markdown,.docx" multiple>
             <button id="uploadButton" type="submit">Subir a Qdrant</button>
           </form>
-          <p id="uploadStatus">Hasta 10 archivos PDF, TXT, Markdown o DOCX. Se consultan desde Documentos subidos.</p>
+          <p id="uploadStatus">PDF, TXT, Markdown o DOCX (hasta 10 por lote). Búsqueda híbrida vectorial + BM25.</p>
+          <div id="userDocsList" class="user-docs-list" aria-live="polite"></div>
         </div>
 
         <div class="control-group">
@@ -112,7 +113,7 @@
 
           <div class="control-row">
             <label for="chunkInput">Tamaño Contexto</label>
-            <input id="chunkInput" type="number" min="160" max="1400" step="20" value="450">
+            <input id="chunkInput" type="number" min="160" max="1400" step="20" value="650">
           </div>
 
           <div class="control-group">
@@ -184,6 +185,7 @@
               <span>Reglamento 2025–26</span>
               <span>CBA oficial</span>
               <span>NBA Stats live</span>
+              <span>Documentos propios</span>
             </div>
           </div>
           <div class="suggestions-grid" id="suggestionsGrid">
@@ -238,6 +240,10 @@
 
         <!-- Floating Composer Box -->
         <div class="composer-container">
+          <div id="activeDocBar" class="active-doc-bar" hidden>
+            <span id="activeDocLabel">Consultando documento</span>
+            <button id="clearActiveDocBtn" type="button" aria-label="Consultar todos los documentos">× Todos</button>
+          </div>
           <form id="chatForm" class="composer">
             <span class="composer-badge" aria-hidden="true">AI</span>
             <textarea id="questionInput" rows="1" placeholder="Pregunta sobre reglas, CBA o datos NBA…" aria-label="Escribe tu pregunta" required></textarea>
@@ -266,6 +272,6 @@
         </div>
       </section>
     </main>
-    <script src="/static/app.js?v=20260713-history" defer></script>
+    <script src="/static/app.js?v=20261219-docs" defer></script>
   </body>
 </html>

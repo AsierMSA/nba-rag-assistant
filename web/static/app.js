@@ -19,6 +19,10 @@ const uploadForm = document.querySelector("#uploadForm");
 const documentInput = document.querySelector("#documentInput");
 const uploadButton = document.querySelector("#uploadButton");
 const uploadStatus = document.querySelector("#uploadStatus");
+const userDocsList = document.querySelector("#userDocsList");
+const activeDocBar = document.querySelector("#activeDocBar");
+const activeDocLabel = document.querySelector("#activeDocLabel");
+const clearActiveDocBtn = document.querySelector("#clearActiveDocBtn");
 const themeToggle = document.querySelector("#themeToggle");
 const profileHint = document.querySelector("#profileHint");
 const stopButton = document.querySelector("#stopButton");
@@ -39,6 +43,7 @@ let conversationHistory = [];
 let activeRequestController = null;
 let chatSessions = [];
 let activeChatId = null;
+let selectedUserDoc = null;
 
 const CHAT_HISTORY_STORAGE_KEY = "nba-rag-chat-history-v1";
 const ACTIVE_CHAT_STORAGE_KEY = "nba-rag-active-chat-v1";
@@ -932,7 +937,8 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
     }
     for (const context of contexts) {
       const item = document.createElement("li");
-      item.textContent = `[Fuente ${context.index}] ${context.source_file}, p. ${context.page_start}-${context.page_end}`;
+      const displayFile = formatSourceName(context.source_file);
+      item.textContent = `[Fuente ${context.index}] ${displayFile}, p. ${context.page_start}-${context.page_end}`;
       list.appendChild(item);
     }
     sourceList.appendChild(list);
@@ -967,6 +973,111 @@ function renderAnswerFooter(body, contexts = [], timings = {}, apiResults = []) 
   scrollChatToBottom({ force: true });
 }
 
+function formatSourceName(sourceFile) {
+  return String(sourceFile || "").replace(/^user\//i, "");
+}
+
+function updateSourceUi() {
+  if (selectedUserDoc) {
+    sourceSelect.value = "user";
+    if (activeDocBar) activeDocBar.hidden = false;
+    if (activeDocLabel) {
+      activeDocLabel.textContent = `Filtrando por: ${formatSourceName(selectedUserDoc)}`;
+    }
+    if (questionInput) {
+      questionInput.placeholder = `Pregunta sobre ${formatSourceName(selectedUserDoc)}…`;
+    }
+  } else {
+    if (activeDocBar) activeDocBar.hidden = true;
+    if (questionInput) {
+      questionInput.placeholder = sourceSelect.value === "user"
+        ? "Pregunta sobre tus documentos subidos…"
+        : "Pregunta sobre reglas, CBA o datos NBA…";
+    }
+  }
+}
+
+function setSelectedUserDoc(sourceFile) {
+  selectedUserDoc = sourceFile || null;
+  updateSourceUi();
+  renderUserDocs(lastStatusUserDocs);
+  updateFloatingLayout();
+}
+
+let lastStatusUserDocs = [];
+
+function renderUserDocs(userDocs = []) {
+  lastStatusUserDocs = userDocs;
+  if (!userDocsList) return;
+  userDocsList.replaceChildren();
+  if (!userDocs.length) {
+    return;
+  }
+  if (selectedUserDoc && !userDocs.some((doc) => doc.source_file === selectedUserDoc)) {
+    selectedUserDoc = null;
+    updateSourceUi();
+  }
+  for (const doc of userDocs) {
+    const item = document.createElement("div");
+    item.className = "user-doc-item";
+    if (selectedUserDoc === doc.source_file) {
+      item.classList.add("is-active");
+    }
+
+    const selectBtn = document.createElement("button");
+    selectBtn.type = "button";
+    selectBtn.className = "user-doc-select";
+    selectBtn.title = selectedUserDoc === doc.source_file
+      ? "Quitar filtro y consultar todos los documentos"
+      : `Consultar solo ${formatSourceName(doc.source_file)}`;
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = formatSourceName(doc.source_file);
+    const metaEl = document.createElement("span");
+    metaEl.textContent = `${doc.chunks ?? 0} chunks`;
+    selectBtn.append(nameEl, metaEl);
+    selectBtn.addEventListener("click", () => {
+      const nextDoc = selectedUserDoc === doc.source_file ? null : doc.source_file;
+      if (nextDoc) {
+        sourceSelect.value = "user";
+      }
+      setSelectedUserDoc(nextDoc);
+    });
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "user-doc-delete";
+    deleteBtn.title = `Eliminar ${formatSourceName(doc.source_file)}`;
+    deleteBtn.setAttribute("aria-label", `Eliminar ${formatSourceName(doc.source_file)}`);
+    deleteBtn.textContent = "×";
+    deleteBtn.addEventListener("click", () => deleteUserDocument(doc.source_file));
+
+    item.append(selectBtn, deleteBtn);
+    userDocsList.appendChild(item);
+  }
+}
+
+async function deleteUserDocument(sourceFile) {
+  const displayName = formatSourceName(sourceFile);
+  if (uploadStatus) uploadStatus.textContent = `Eliminando ${displayName}...`;
+  try {
+    const response = await fetch(`/api/documents?source_file=${encodeURIComponent(sourceFile)}`, {
+      method: "DELETE",
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || `No se pudo eliminar ${displayName}.`);
+    }
+    if (selectedUserDoc === sourceFile) {
+      selectedUserDoc = null;
+      updateSourceUi();
+    }
+    if (uploadStatus) uploadStatus.textContent = `${displayName} eliminado del índice.`;
+    await loadStatus();
+  } catch (error) {
+    if (uploadStatus) uploadStatus.textContent = error.message;
+  }
+}
+
 function renderStatus(data) {
   const chunkCount = data.chunk_count ?? 0;
   const qdrantCount = data.qdrant_count ?? 0;
@@ -995,6 +1106,8 @@ function renderStatus(data) {
   const sourceRows = usingQdrant && data.qdrant_sources?.length
     ? data.qdrant_sources
     : data.sources ?? [];
+
+  renderUserDocs(sourceRows.filter((source) => source.source_kind === "user"));
   
   if (sourceRows.length > 0) {
     const docsHeader = document.createElement("h3");
@@ -1005,11 +1118,13 @@ function renderStatus(data) {
     for (const source of sourceRows) {
       const row = document.createElement("div");
       row.className = "source-chip-compact";
-      const label = source.source_kind === "user" ? "Propio" : `${source.chunks} chunks`;
-      row.innerHTML = `
-        <strong>${source.source_file}</strong>
-        <span>${label}</span>
-      `;
+      const strong = document.createElement("strong");
+      strong.textContent = formatSourceName(source.source_file);
+      const span = document.createElement("span");
+      span.textContent = source.source_kind === "user"
+        ? `Propio · ${source.chunks ?? 0}`
+        : `${source.chunks ?? 0} chunks`;
+      row.append(strong, span);
       indexStats.appendChild(row);
     }
   }
@@ -1064,6 +1179,7 @@ function payloadFor(question) {
     mode: modeSelect.value,
     responseProfile: profileSelect.value,
     source: sourceSelect.value,
+    sourceFile: selectedUserDoc,
     topK: Number(topKInput.value),
     maxChunkChars: Number(chunkInput.value),
     maxPredict: profile.maxPredict,
@@ -1083,10 +1199,11 @@ function updateMeta(meta) {
     "rules+cba": "reglas+CBA",
   };
   const source = sourceLabels[meta.source_preference] || meta.source_preference || "auto";
+  const focusedDoc = meta.source_file ? ` · ${formatSourceName(meta.source_file)}` : "";
   const model = meta.model ? ` · ${meta.model}` : "";
   const api = meta.api_results?.length ? ` · NBA API ${meta.api_results.length}` : "";
   const retrieval = meta.retrieval_seconds != null ? ` · búsqueda ${formatDuration(meta.retrieval_seconds)}` : "";
-  retrievalLine.textContent = `${source} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
+  retrievalLine.textContent = `${source}${focusedDoc} · ${meta.total_chunks} chunks${api}${model}${retrieval}`;
   renderSources(meta.contexts ?? [], meta.api_results ?? []);
 }
 
@@ -1128,15 +1245,24 @@ async function uploadDocument() {
         const errorNames = (data.errors ?? []).map((item) => item.filename).join(", ");
         const unchangedText = unchanged ? `; ${unchanged} sin cambios` : "";
         const errorText = failed ? `; ${failed} con error (${errorNames})` : "";
-        uploadStatus.textContent = `${indexed} archivo(s) disponibles${unchangedText}${errorText}.`;
+        uploadStatus.textContent = `${indexed} archivo(s) listos${unchangedText}${errorText}. Fuente: Documentos subidos.`;
+        if (indexed > 0) {
+          sourceSelect.value = "user";
+          selectedUserDoc = null;
+        }
       } else {
         const doc = data.document || {};
         uploadStatus.textContent = doc.unchanged
-          ? `${doc.filename || files[0].name}: ya estaba indexado; no se recalcularon embeddings.`
-          : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados.`;
+          ? `${doc.filename || files[0].name}: ya estaba indexado. Fuente: Documentos subidos.`
+          : `${doc.filename || files[0].name}: ${doc.chunks || 0} chunks indexados. Fuente activa.`;
+        sourceSelect.value = "user";
+        if (doc.source_file) {
+          selectedUserDoc = doc.source_file;
+        }
       }
     }
     if (documentInput) documentInput.value = "";
+    updateSourceUi();
     await loadStatus();
   } catch (error) {
     if (uploadStatus) uploadStatus.textContent = error.message;
@@ -1313,6 +1439,21 @@ profileSelect.addEventListener("change", () => {
   applyProfile();
 });
 
+sourceSelect.addEventListener("change", () => {
+  if (sourceSelect.value !== "user") {
+    selectedUserDoc = null;
+    renderUserDocs(lastStatusUserDocs);
+  }
+  updateSourceUi();
+  updateFloatingLayout();
+});
+
+if (clearActiveDocBtn) {
+  clearActiveDocBtn.addEventListener("click", () => {
+    setSelectedUserDoc(null);
+  });
+}
+
 themeToggle.addEventListener("click", () => {
   const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("rag-theme", nextTheme);
@@ -1408,6 +1549,7 @@ if (initialChat) {
   checkChatState();
 }
 applyProfile();
+updateSourceUi();
 loadStatus();
 loadModels();
 resizeTextarea();

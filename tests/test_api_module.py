@@ -34,6 +34,8 @@ class ApiModuleTests(unittest.TestCase):
 
         self.assertIn('id="chatHistoryList"', html)
         self.assertIn('id="newChatButton"', html)
+        self.assertIn('id="userDocsList"', html)
+        self.assertIn('id="activeDocBar"', html)
 
     def test_web_ui_persists_and_restores_chat_sessions(self) -> None:
         javascript = (PROJECT_ROOT / "web" / "static" / "app.js").read_text(

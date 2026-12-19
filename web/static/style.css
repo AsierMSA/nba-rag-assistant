@@ -317,6 +317,112 @@ body {
   margin: 0;
 }
 
+.user-docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.user-docs-list:empty {
+  display: none;
+}
+
+.user-doc-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.045);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.user-doc-item.is-active {
+  border-color: rgba(109, 167, 245, 0.65);
+  background: rgba(109, 167, 245, 0.16);
+}
+
+.user-doc-select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #e6edf7;
+  padding: 7px 9px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: inherit;
+}
+
+.user-doc-select strong {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-doc-select span {
+  font-size: 10px;
+  color: #8fa2bd;
+}
+
+.user-doc-delete {
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: #9fb1ca;
+  width: 30px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 0 8px 8px 0;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+
+.user-doc-delete:hover {
+  color: #ff6b84;
+  background: rgba(255, 73, 103, 0.14);
+}
+
+.active-doc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--panel) 92%, var(--accent) 8%);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.active-doc-bar[hidden] {
+  display: none;
+}
+
+.active-doc-bar button {
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.active-doc-bar button:hover {
+  border-color: var(--accent);
+}
+
 select,
 input {
   width: 100%;
