@@ -321,7 +321,7 @@ def qdrant_count(
         )
     filt = qmodels.Filter(must=conditions) if conditions else None
     result = client.count(  # type: ignore[attr-defined]
-        collection_name=collection, count_filter=filt, exact=False
+        collection_name=collection, count_filter=filt, exact=True
     )
     return int(getattr(result, "count", 0) or 0)
 
