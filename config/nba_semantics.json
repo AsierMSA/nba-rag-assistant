@@ -10,7 +10,9 @@
     "estadísticas", "promedia", "promedio", "puntos", "rebotes",
     "asistencias", "triples", "porcentaje", "acierto", "roster", "plantilla", "base", "escolta", "alero",
     "ala pivot", "ala-pivot", "ala pivote", "ala-pivote", "pivot", "pívot",
-    "mvp", "premio", "award", "lider", "líder", "leaders",
+    "mvp", "premio", "award", "lider", "líder", "lideres", "líderes", "leaders",
+    "maximo", "máximo", "maximos", "máximos", "mejor", "mejores", "quienes", "quiénes",
+    "anotador", "anotadores", "anotacion", "anotación",
     "gano", "ganó", "campeon", "campeón", "campeonato", "liga", "finales", "funcionando",
     "current", "latest", "today", "tonight", "tomorrow", "yesterday",
     "next game", "last game", "schedule", "points", "rebounds", "assists", "wins"
@@ -25,7 +27,7 @@
   ],
   "intents": {
     "player_stats": ["stats", "estadisticas", "estadísticas", "promedia", "promedio", "por partido", "per game", "ppg", "puntos", "rebotes", "asistencias", "robos", "tapones", "bloqueos", "triples", "porcentaje", "acierto"],
-    "league_leaders": ["quien", "quién", "jugador", "jugadores", "lider", "líder", "lidera", "leaders", "mas", "más", "mayor", "top"],
+    "league_leaders": ["quien", "quién", "quienes", "quiénes", "jugador", "jugadores", "lider", "líder", "lideres", "líderes", "lidera", "leaders", "mas", "más", "mayor", "mayores", "mejor", "mejores", "maximo", "máximo", "maximos", "máximos", "maxima", "máxima", "maximas", "máximas", "top"],
     "league_average": ["promedio", "media", "average", "porcentaje", "acierto"],
     "champion": ["campeon", "campeón", "campeones", "champion", "ganador", "gano la liga", "ganó la liga", "gano el campeonato", "ganó el campeonato", "quien gano", "quién ganó", "que equipo gano", "qué equipo ganó"],
     "team_record": ["ganado", "ganados", "ganan", "victoria", "victorias", "wins", "record", "balance", "termino", "terminó", "terminaron", "acabo", "acabó", "finalizo", "finalizó"],
@@ -80,12 +82,12 @@
     "Southwest": ["southwest", "suroeste", "sudoeste", "division suroeste", "división suroeste"]
   },
   "stat_aliases": {
-    "PTS": ["puntos", "pts", "ppg", "points"],
-    "REB": ["rebotes", "reb", "rebounds"],
-    "AST": ["asistencias", "ast", "assists"],
-    "STL": ["robos", "stl", "steals"],
-    "BLK": ["tapones", "bloqueos", "blk", "blocks"],
-    "FG3_PCT": ["acierto en triples", "porcentaje de triples", "triple", "triples", "3p", "3pt", "fg3_pct"],
+    "PTS": ["puntos", "pts", "ppg", "points", "anotacion", "anotación", "anotador", "anotadores", "anota", "anotan", "score", "scoring"],
+    "REB": ["rebotes", "reb", "rebounds", "reboteador", "reboteadores", "rebounding"],
+    "AST": ["asistencias", "ast", "assists", "asistidor", "asistidores", "pasador", "pasadores"],
+    "STL": ["robos", "stl", "steals", "recuperaciones", "recuperador", "recuperadores"],
+    "BLK": ["tapones", "bloqueos", "blk", "blocks", "taponador", "taponadores", "bloqueador", "bloqueadores"],
+    "FG3_PCT": ["acierto en triples", "porcentaje de triples", "triple", "triples", "3p", "3pt", "fg3_pct", "triplista", "triplistas"],
     "FG_PCT": ["acierto en tiros", "porcentaje de tiro", "field goal", "fg_pct"],
     "FT_PCT": ["tiros libres", "porcentaje de libres", "free throw", "ft_pct"],
     "EFF": ["eff", "eficiencia", "rendimiento", "mvp"]

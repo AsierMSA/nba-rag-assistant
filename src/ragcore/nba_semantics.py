@@ -27,6 +27,7 @@ class NbaQueryPlan:
     stat: str | None = None
     season: str | None = None
     rank: int | None = None
+    limit: int | None = None
     target_date: date | None = None
     reason: str = ""
 
@@ -41,6 +42,7 @@ class NbaQueryPlan:
             self.stat or "",
             self.season or "",
             str(self.rank or ""),
+            str(self.limit or ""),
             self.target_date.isoformat() if self.target_date else "",
             normalize_query(question),
         ]
@@ -158,12 +160,30 @@ def find_rank(text: str) -> int | None:
     for word, rank in ordinal_words.items():
         if re.search(rf"\b{word}\b", lowered):
             return rank
-    match = re.search(r"\b(?:puesto|posicion|rank|ranking|top)\s*(\d{1,2})\b", lowered)
+    match = re.search(r"\b(?:puesto|posicion|rank|ranking|numero|nº|n°)\s*(\d{1,2})\b", lowered)
     if match:
         return int(match.group(1))
     match = re.search(r"\b(\d{1,2})(?:o|º|ª|st|nd|rd|th)\b", lowered)
     if match:
         return int(match.group(1))
+    return None
+
+
+def find_limit(text: str) -> int | None:
+    lowered = normalize_query(text)
+    match = re.search(r"\b(?:top|los|las|primeros|primeras)\s+(\d{1,2})\b", lowered)
+    if match:
+        val = int(match.group(1))
+        if 1 <= val <= 25:
+            return val
+    match = re.search(
+        r"\b(\d{1,2})\s+(?:mejores|primeros|primeras|maximos|maximas|principales|lideres|anotadores|reboteadores|asistentes|triplistas)\b",
+        lowered,
+    )
+    if match:
+        val = int(match.group(1))
+        if 1 <= val <= 25:
+            return val
     return None
 
 
@@ -310,6 +330,7 @@ def plan_nba_query(
     stat = find_stat(question)
     season = find_season(question)
     rank = find_rank(question)
+    limit = find_limit(question)
     date_referenced = has_date_reference(question)
     target_date = parse_question_date(question) if date_referenced else None
 
@@ -328,13 +349,14 @@ def plan_nba_query(
             season=season,
             reason="mvp_terms",
         )
-    if not player and stat and has_any(question, intent_terms("league_leaders")):
+    if not player and (stat or has_any(question, ("lider", "lideres", "leaders", "maximo", "maximos", "top"))) and has_any(question, intent_terms("league_leaders")):
         return NbaQueryPlan(
             intent="league_leaders",
             confidence=0.86,
-            stat=stat,
+            stat=stat or "PTS",
             season=season,
             rank=rank,
+            limit=limit,
             reason="league_leader_terms",
         )
     if not player and not team and stat and has_any(question, intent_terms("league_average")):

@@ -567,6 +567,40 @@ class NbaToolsTests(unittest.TestCase):
         self.assertIn("no confirma", answer.lower())
         self.assertIn("Nikola", answer)
 
+    def test_plan_league_leaders_top_5_scorers(self) -> None:
+        plan = build_nba_query_plan("Quiénes son los 5 máximos anotadores de la liga esta temporada y qué promedios tienen?")
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertEqual(plan.intent, "league_leaders")
+        self.assertEqual(plan.stat, "PTS")
+        self.assertEqual(plan.limit, 5)
+
+    def test_find_player_does_not_extract_interrogatives_or_proper_nouns(self) -> None:
+        self.assertIsNone(find_player("Quiénes son los 5 mejores de la liga"))
+        self.assertIsNone(find_player("Tabla de posiciones del Este"))
+
+    def test_deterministic_league_leaders_top_5_answer(self) -> None:
+        results = [
+            NbaApiResult(
+                kind="league_leaders",
+                title="Líderes NBA 2025-26 - puntos por partido",
+                summary="Ranking.",
+                fields=["RANK", "PLAYER", "TEAM", "PTS"],
+                rows=[
+                    {"RANK": 1, "PLAYER": "Luka Dončić", "TEAM": "DAL", "PTS": 33.5},
+                    {"RANK": 2, "PLAYER": "Shai Gilgeous-Alexander", "TEAM": "OKC", "PTS": 31.1},
+                    {"RANK": 3, "PLAYER": "Anthony Edwards", "TEAM": "MIN", "PTS": 28.8},
+                ],
+            )
+        ]
+        answer = deterministic_api_answer("Quiénes son los 3 máximos anotadores?", results)
+        self.assertIsNotNone(answer)
+        assert answer is not None
+        self.assertIn("Luka Dončić", answer)
+        self.assertIn("33.5", answer)
+        self.assertIn("Shai Gilgeous-Alexander", answer)
+        self.assertIn("[NBA API 1]", answer)
+
 
 if __name__ == "__main__":
     unittest.main()

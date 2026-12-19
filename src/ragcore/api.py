@@ -637,6 +637,74 @@ def ndjson_event(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False) + "\n"
 
 
+def chitchat_answer(question: str) -> str | None:
+    cleaned = normalize_query(question).strip(" ¿?¡!.,;:-")
+    if not cleaned:
+        return None
+    nba_terms = (
+        "nba",
+        "cba",
+        "regla",
+        "reglas",
+        "partido",
+        "partidos",
+        "jugador",
+        "jugadores",
+        "equipo",
+        "equipos",
+        "puntos",
+        "rebotes",
+        "asistencias",
+        "falta",
+        "faltas",
+        "playoff",
+        "playoffs",
+        "campeon",
+        "campeón",
+        "salario",
+        "contrato",
+        "draft",
+        "temporada",
+        "lakers",
+        "celtics",
+        "warriors",
+        "clasificacion",
+        "clasificación",
+        "standings",
+    )
+    if any(term in cleaned for term in nba_terms):
+        return None
+
+    greetings = {
+        "hola",
+        "holaa",
+        "holaaa",
+        "buenas",
+        "buenos dias",
+        "buenos días",
+        "buenas tardes",
+        "buenas noches",
+        "saludos",
+        "que tal",
+        "qué tal",
+        "como estas",
+        "cómo estás",
+        "hey",
+        "hello",
+        "hi",
+        "que hay",
+        "qué hay",
+    }
+    if cleaned in greetings:
+        return (
+            "¡Hola! Soy tu asistente RAG. Puedo resolver dudas sobre tus documentos propios "
+            "(PDF, TXT, Markdown o DOCX), el reglamento oficial NBA, el convenio colectivo CBA "
+            "o datos en vivo de la temporada (clasificación, calendario y estadísticas). "
+            "¿En qué puedo ayudarte?"
+        )
+    return None
+
+
 def ask_event_stream(payload: AskRequest) -> Iterator[str]:
     started_at = time.perf_counter()
 
@@ -644,6 +712,20 @@ def ask_event_stream(payload: AskRequest) -> Iterator[str]:
         question = payload.question.strip()
         if not question:
             raise RagError("Escribe una pregunta antes de consultar.")
+        greeting_text = chitchat_answer(question)
+        if greeting_text is not None:
+            yield ndjson_event({"type": "token", "token": greeting_text})
+            elapsed = time.perf_counter() - started_at
+            yield done_event(
+                elapsed_seconds=elapsed,
+                retrieval_elapsed=0.0,
+                api_elapsed=0.0,
+                generation_seconds=elapsed,
+                embedding_model="",
+                used_api=False,
+            )
+            return
+
         conversation_history = sanitized_conversation_history(payload.conversation_history)
         conversation_context = conversation_context_text(conversation_history)
         effective_question = contextualize_question(question, conversation_history)

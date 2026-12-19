@@ -2024,6 +2024,75 @@ def reciprocal_rank_fusion(
     return [merged_records[key] for key in ordered_keys]
 
 
+def document_structural_priority_score(question: str, content: str) -> float:
+    """Prioriza secciones sustantivas sobre listas procedimentales/administrativas."""
+    lowered_q = question.lower()
+    lowered_c = content.lower()
+    score = 0.0
+
+    # Reglamento NBA (Playing Rules)
+    if "official nba playing rules" in lowered_c or "rule no." in lowered_c:
+        asks_replay = any(
+            term in lowered_q
+            for term in (
+                "instant replay",
+                "replay",
+                "repeticion",
+                "repetición",
+                "challenge",
+                "desafio",
+                "desafío",
+                "revision",
+                "revisión",
+                "revisar",
+                "monitor",
+                "impugnar",
+            )
+        )
+        is_replay_section = (
+            "rule no. 13—instant replay" in lowered_c
+            or "rule no. 14—coach’s challenge" in lowered_c
+            or "rule no. 14—coach" in lowered_c
+        )
+        if not asks_replay and is_replay_section:
+            # Las reglas 13 y 14 citan todas las violaciones de pasada; penalizar en consultas de juego directo
+            score -= 0.30
+        elif not asks_replay and any(
+            sec in lowered_c
+            for sec in ("rule no. 4", "rule no. 10", "rule no. 11", "rule no. 12")
+        ):
+            score += 0.20
+        elif asks_replay and is_replay_section:
+            score += 0.25
+
+    # Convenio colectivo NBA (CBA)
+    if "collective bargaining agreement" in lowered_c or "article vii" in lowered_c:
+        asks_exception = any(
+            term in lowered_q
+            for term in (
+                "exception",
+                "excepcion",
+                "excepción",
+                "mid-level",
+                "mid level",
+                "mle",
+                "bi-annual",
+                "trade exception",
+                "traded player",
+            )
+        )
+        if asks_exception:
+            if "section 6. exceptions to the salary cap" in lowered_c or "section 6" in lowered_c:
+                score += 0.25
+                if any(t in lowered_q for t in ("luxury tax", "tax", "impuesto")):
+                    if "taxpayer mid-level" in lowered_c:
+                        score += 0.20
+            elif "section 2. salary cap" in lowered_c or "section 2." in lowered_c:
+                score -= 0.15
+
+    return score
+
+
 def rank_chunks(
     question: str,
     question_embedding: list[float],
@@ -2048,8 +2117,9 @@ def rank_chunks(
         source_bonus = (
             0.15 if source_matches(chunk, source_preference) and source_preference else 0.0
         )
+        struct_score = document_structural_priority_score(question, chunk.content)
         # Señal híbrida: semántica para amplitud, foco léxico para documentos legales.
-        return semantic + (0.65 * lexical) + definition + (0.45 * focus) + source_bonus
+        return semantic + (0.65 * lexical) + definition + (0.45 * focus) + source_bonus + struct_score
 
     ranked = sorted(candidate_chunks, key=base_score, reverse=True)
     preselected = ranked[: min(preselect_candidates, len(ranked))]
@@ -2208,13 +2278,11 @@ def rerank_chunks_with_llm(
 def chunks_too_similar(left: ChunkRecord, right: ChunkRecord) -> bool:
     if left.source_file != right.source_file:
         return False
-    if left.page_start <= right.page_end and right.page_start <= left.page_end:
-        return True
     left_tokens = informative_tokens(left.content)
     right_tokens = informative_tokens(right.content)
     if not left_tokens or not right_tokens:
         return False
-    overlap_ratio = len(left_tokens & right_tokens) / max(
-        1, min(len(left_tokens), len(right_tokens))
+    jaccard = len(left_tokens & right_tokens) / max(
+        1, len(left_tokens | right_tokens)
     )
-    return overlap_ratio >= 0.85
+    return jaccard >= 0.85

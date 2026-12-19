@@ -1360,7 +1360,7 @@ class RagCoreTests(unittest.TestCase):
             self.assertEqual(path, "/api/generate")
             options = payload.get("options", {})
             self.assertEqual(options.get("num_ctx"), 2048)
-            self.assertEqual(options.get("num_predict"), 320)
+            self.assertEqual(options.get("num_predict"), 380)
         finally:
             rag_core.ollama_stream = old_ollama_stream
 

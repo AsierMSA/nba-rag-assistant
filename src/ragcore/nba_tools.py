@@ -201,6 +201,15 @@ def current_nba_season(today: date | None = None) -> str:
     return f"{start_year}-{str(start_year + 1)[-2:]}"
 
 
+def previous_nba_season(season: str | None = None) -> str:
+    base = season or current_nba_season()
+    try:
+        start_year = int(base.split("-")[0])
+        return f"{start_year - 1}-{str(start_year)[-2:]}"
+    except (ValueError, IndexError):
+        return base
+
+
 def normalize_query(text: str) -> str:
     return semantic_normalize_query(text)
 
@@ -482,11 +491,14 @@ def fetch_league_leaders(
     stat: str = "PTS",
     season: str | None = None,
     rank: int | None = None,
+    limit: int | None = None,
 ) -> NbaApiResult:
     season = season or current_nba_season()
     rows = cached_league_leaders_records(season, stat or "PTS")
     if rank:
         rows = [row for row in rows if int_or_zero(row.get("RANK")) == rank]
+    elif limit:
+        rows = rows[:limit]
     else:
         rows = rows[:8]
     fields = ["RANK", "PLAYER", "TEAM", "GP", "MIN", "PTS", "REB", "AST", "STL", "BLK", "FG_PCT", "FG3_PCT", "FT_PCT"]
@@ -657,7 +669,7 @@ def handle_mvp_candidates(question: str, plan: NbaQueryPlan) -> list[NbaApiResul
 
 
 def handle_league_leaders(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
-    return [fetch_league_leaders(plan.stat or "PTS", season=plan.season, rank=plan.rank)]
+    return [fetch_league_leaders(plan.stat or "PTS", season=plan.season, rank=plan.rank, limit=plan.limit)]
 
 
 def handle_league_average(question: str, plan: NbaQueryPlan) -> list[NbaApiResult]:
@@ -835,15 +847,47 @@ def cached_league_leaders_records(season: str, stat: str = "EFF") -> list[dict[s
     cached = endpoint_cache_get(key)
     if cached is not None:
         return [dict(row) for row in cached]
-    from nba_api.stats.endpoints import leagueleaders
 
-    endpoint = leagueleaders.LeagueLeaders(
-        season=season,
-        per_mode48="PerGame",
-        stat_category_abbreviation=stat,
-        timeout=NBA_API_TIMEOUT_SECONDS,
-    )
-    records = dataframe_records(endpoint.get_data_frames()[0])
+    records: list[dict[str, Any]] = []
+    try:
+        from nba_api.stats.endpoints import leaguedashplayerstats
+
+        endpoint = leaguedashplayerstats.LeagueDashPlayerStats(
+            season=season,
+            per_mode_detailed="PerGame",
+            timeout=NBA_API_TIMEOUT_SECONDS,
+        )
+        df = endpoint.get_data_frames()[0]
+        if not df.empty and stat in df.columns:
+            sorted_df = df.sort_values(by=stat, ascending=False).reset_index(drop=True)
+            sorted_df["RANK"] = sorted_df.index + 1
+            if "PLAYER_NAME" in sorted_df.columns and "PLAYER" not in sorted_df.columns:
+                sorted_df["PLAYER"] = sorted_df["PLAYER_NAME"]
+            if "TEAM_ABBREVIATION" in sorted_df.columns and "TEAM" not in sorted_df.columns:
+                sorted_df["TEAM"] = sorted_df["TEAM_ABBREVIATION"]
+            records = dataframe_records(sorted_df)
+    except Exception:
+        records = []
+
+    if not records:
+        try:
+            from nba_api.stats.endpoints import leagueleaders
+
+            endpoint = leagueleaders.LeagueLeaders(
+                season=season,
+                per_mode48="PerGame",
+                stat_category_abbreviation=stat,
+                timeout=NBA_API_TIMEOUT_SECONDS,
+            )
+            records = dataframe_records(endpoint.get_data_frames()[0])
+        except Exception:
+            records = []
+
+    if not records and season == current_nba_season():
+        prev_season = previous_nba_season(season)
+        if prev_season != season:
+            records = cached_league_leaders_records(prev_season, stat)
+
     endpoint_cache_set(key, [dict(row) for row in records])
     return records
 

@@ -85,17 +85,37 @@ def rebuild_fts_index(db_path: Path = DB_PATH) -> bool:
     return True
 
 
-def fts_query_for_text(text: str, max_terms: int = 10) -> str:
-    terms = []
+FTS_SPANISH_STOPWORDS = {
+    "que", "qué", "de", "del", "la", "las", "el", "los", "en", "un", "una", "unos", "unas",
+    "por", "para", "con", "sin", "sobre", "entre", "hasta", "desde", "hacia", "durante",
+    "hay", "haber", "esta", "está", "estan", "están", "este", "estos", "estas", "ese", "esos",
+    "esa", "esas", "aquel", "aquella", "aquellos", "aquellas", "como", "cómo", "cuando", "cuándo",
+    "donde", "dónde", "quien", "quién", "quienes", "quiénes", "cual", "cuál", "cuales", "cuáles",
+    "cuanto", "cuánto", "cuanta", "cuánta", "cuantos", "cuántos", "cuantas", "cuántas",
+    "diferencia", "cada", "todo", "toda", "todos", "todas", "otro", "otra", "otros", "otras",
+    "mismo", "misma", "mismos", "mismas", "tan", "tanto", "tanta", "tantos", "tantas",
+    "mas", "más", "menos", "muy", "mucho", "mucha", "muchos", "muchas", "poco", "poca",
+    "pocos", "pocas", "ser", "es", "son", "era", "eran", "fue", "fueron", "sea", "sean",
+    "sido", "estar", "tiene", "tienen", "tenia", "tenían", "tuvo", "tuvieron", "tenga", "tengan",
+    "hacer", "hace", "hacen", "hizo", "hicieron", "dime", "cuenta", "explica", "segun", "según",
+    "y", "e", "o", "u", "pero", "sino", "aunque", "porque", "pues", "si", "sí", "no", "ni",
+}
+
+
+def fts_query_for_text(text: str, max_terms: int = 16) -> str:
+    tokens = [
+        t for t in re.findall(r"[A-Za-z0-9]+", text.lower())
+        if len(t) > 2 and t not in FTS_SPANISH_STOPWORDS
+    ]
     seen = set()
-    for token in re.findall(r"[A-Za-z0-9]+", text.lower()):
-        if len(token) <= 2 or token in seen:
-            continue
-        seen.add(token)
-        terms.append(token)
-        if len(terms) >= max_terms:
-            break
-    return " OR ".join(f'"{term}"' for term in terms)
+    unique = []
+    for t in tokens:
+        if t not in seen:
+            seen.add(t)
+            unique.append(t)
+    if len(unique) > max_terms:
+        unique = unique[: max_terms // 2] + unique[-(max_terms - max_terms // 2) :]
+    return " OR ".join(f'"{term}"' for term in unique)
 
 
 def ensure_data_dir() -> None:
