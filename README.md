@@ -79,9 +79,6 @@ nba-rag-assistant/
 ├── Dockerfile.api
 ├── .dockerignore
 ├── .gitignore
-├── assets/
-│   └── branding/
-│       └── nba-logo-on-transparent-background-free-vector.jpg
 ├── config/
 │   ├── env.example
 │   ├── nba_semantics.json
@@ -93,16 +90,7 @@ nba-rag-assistant/
 │   └── .gitkeep
 ├── docs/
 │   ├── CBA_removed.pdf
-│   ├── Official-2025-26-NBA-Playing-Rules_removed.pdf
-│   └── tfm/
-│       ├── README.md
-│       ├── comparativa_embeddings_tfm.md
-│       ├── comparativa_embeddings_vector_puro_tfm.md
-│       ├── escalabilidad_documental.md
-│       ├── evaluacion_rag.md
-│       ├── inteligencia_enrutado_nba.md
-│       ├── mejoras_futuras.md
-│       └── validacion_funcional.md
+│   └── Official-2025-26-NBA-Playing-Rules_removed.pdf
 ├── scripts/
 │   ├── ask_docs.py
 │   ├── evaluate_answers.py
@@ -162,8 +150,6 @@ Notas de carpetas:
   ignorada salvo `.gitkeep`.
 - `tools/qdrant/` puede contener un binario local de Qdrant descargado a mano.
   Está ignorado por Git.
-- `snapshots/`, si existe en tu entorno, se usa para capturas o comprobaciones
-  locales y no forma parte del core.
 - `src/rag_core.py` funciona como fachada de compatibilidad para que los scripts
   importen una API estable mientras la implementación vive en `src/ragcore/`.
 - `scripts/web_chat.py` es un launcher compatible; la app FastAPI vive en
@@ -515,8 +501,7 @@ devuelve tambien los vectores de los candidatos para que MMR diversifique de
 verdad los fragmentos elegidos cuando hay varios documentos.
 
 La copia local se guarda en `data/uploads/`, excluida de Git para evitar publicar
-documentos privados por accidente. El diseño se detalla en
-`docs/tfm/escalabilidad_documental.md`.
+documentos privados por accidente.
 
 Ejemplos de preguntas:
 
@@ -859,18 +844,9 @@ Reduce lotes y aumenta pausas:
 python scripts/ingest_docs.py --batch-size 10 --request-delay 2 --retry-delay 60
 ```
 
-## Documentación técnica del sistema
+## Decisiones de diseño
 
-El punto de entrada a las especificaciones técnicas se encuentra en `docs/tfm/README.md`.
-
-La matriz de funcionalidades, evidencia de pruebas, limitaciones y procedimiento
-de reproduccion se mantiene en `docs/tfm/validacion_funcional.md`. La arquitectura
-de ingesta versionada se detalla en `docs/tfm/escalabilidad_documental.md` y las
-metricas historicas en `docs/tfm/evaluacion_rag.md`. El criterio para separar
-NBA Stats, preguntas documentales y consultas mixtas se documenta en
-`docs/tfm/inteligencia_enrutado_nba.md`.
-
-Puntos fuertes para explicar:
+Puntos clave de la arquitectura:
 
 - La recuperación no depende solo del LLM: hay fuente, páginas, FTS5, Qdrant,
   MMR, RRF y evaluación repetible.

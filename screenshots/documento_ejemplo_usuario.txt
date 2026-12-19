@@ -1,5 +1,0 @@
-Nota de prueba del NBA RAG Assistant
-
-El torneo interno "Courtside Cup" se celebrará el 3 de septiembre de 2026.
-La responsable de coordinación es Marta Pérez.
-Los participantes deben confirmar su asistencia antes del 28 de agosto de 2026.
