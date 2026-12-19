@@ -1,38 +1,42 @@
 # NBA RAG Assistant
 
-Asistente RAG local para consultar normativa NBA, CBA y datos vivos de NBA Stats.
-El proyecto combina recuperación documental sobre PDFs oficiales, generación local
-con Ollama, embeddings de Gemini u Ollama, Qdrant como base vectorial principal,
-SQLite como índice auxiliar y una UI web tipo chatbot.
+Asistente RAG local de **dominio dual** construido con FastAPI, Qdrant, SQLite FTS5 y Ollama:
 
-Está pensado como proyecto de TFM: es reproducible con Docker, expone API FastAPI
-con OpenAPI, incluye scripts de evaluación y mantiene una separación clara entre
-ingesta, recuperación, generación, herramientas NBA y frontend.
+1. **Documentos propios (dominio abierto):** sube tus propios archivos `PDF`, `TXT`, `Markdown` o `DOCX` (incluyendo tablas) y consulta con **búsqueda híbrida vectorial + BM25 (RRF)**, soporte insensible a tildes en español, aislamiento de dominio, filtrado por archivo, versionado SHA-256 y borrado directo desde la UI.
+2. **Especialista NBA:** normativa oficial (`Official NBA Playing Rules 2025-26`), convenio colectivo (`CBA`) y **datos vivos de NBA Stats** mediante un planner semántico determinista (sin *tool calling* libre del LLM).
+
+> Diseñado para ejecutarse en local con citas trazables, streaming token a token, Docker Compose reproducible, suite de evaluación cuantitativa y 119 tests automatizados.
+
+## Vista previa
+
+| Documentos propios y subida | Consulta con evidencia |
+| :---: | :---: |
+| ![Documentos propios](screenshots/01-documentos-propios.png) | ![Consulta sobre documento propio](screenshots/06-pregunta-documento-ejemplo.png) |
+
+| Benchmarks de recuperación | Determinismo y evaluación |
+| :---: | :---: |
+| ![Benchmarks](screenshots/02-benchmarks.png) | ![Determinismo](screenshots/04-determinismo.png) |
 
 ## Qué incluye
 
-- RAG sobre PDFs de `docs/`: CBA y reglas oficiales NBA 2025-26.
-- Chunking estructural: limpia cabeceras/pies repetidos, respeta secciones,
-  reglas, artículos, páginas y añade contexto documental a cada chunk.
-- Embeddings con `google:auto-free` por defecto, usando Gemini free tier si hay
-  `GEMINI_API_KEY`, con fallback local a modelos de Ollama.
-- Backend vectorial Qdrant recomendado y SQLite como respaldo simple.
-- Subida incremental de documentos propios a Qdrant en PDF, TXT, Markdown y
-  DOCX, con lotes, deduplicacion por contenido y reemplazo seguro de versiones.
-- Recuperación híbrida: vectorial más SQLite FTS5, fusionada con Reciprocal Rank
-  Fusion.
-- MMR para diversidad de contexto, rerank LLM opcional y reranker especializado
-  opcional con CrossEncoder.
-- API FastAPI con streaming NDJSON.
-- Frontend web estático servido por FastAPI en local o Nginx en Docker.
-- Integración con `nba_api` para datos vivos: standings, calendario, resultados,
-  rosters, jugadores, líderes, playoffs, campeones y proxy estadístico de MVP.
-- Planner semántico configurable en `config/nba_semantics.json`; el LLM no decide
-  libremente qué endpoint NBA llamar.
-- Perfiles de respuesta: rápida, normal, precisa y técnica.
-- Estimación configurable de impacto ambiental por consulta.
-- Scripts de evaluación para retrieval, QA y planner NBA.
-- Tests unitarios del core RAG y herramientas NBA.
+- **RAG de propósito general para documentos propios:**
+  - Formatos `PDF` (`pdftotext` con fallback a `pypdf`), `TXT`, `Markdown` y `DOCX` (con extracción de tablas fila por fila).
+  - Subida incremental por lotes (hasta 10 archivos, 15 MB c/u), deduplicación por SHA-256 y reemplazo atómico de versiones.
+  - **Recuperación híbrida real** (`Qdrant` + tabla aislada `SQLite FTS5` con `remove_diacritics 2`) fusionada con Reciprocal Rank Fusion (`RRF`).
+  - Aislamiento total de dominio: no etiqueta ni mezcla vocabulario/prompts NBA en archivos subidos.
+  - Gestión completa desde la UI y API: listar, filtrar por un documento concreto y eliminar.
+- **RAG especializado NBA + datos vivos:**
+  - Corpus oficial en `docs/`: CBA y reglas oficiales NBA 2025-26.
+  - Chunking estructural consciente de secciones, artículos y páginas, con deduplicación Jaccard para conservar subsecciones adyacentes.
+  - Integración con `nba_api` (`LeagueDashPlayerStats`, standings, calendario, resultados, rosters, líderes, playoffs, campeones y proxy estadístico de MVP).
+  - Planner semántico configurable en `config/nba_semantics.json` con respuestas deterministas en `<1 s` cuando no hace falta LLM.
+- **Motor y experiencia de usuario:**
+  - Embeddings con `google:auto-free` (Gemini free tier si hay `GEMINI_API_KEY`) o fallback local en Ollama (`nomic-embed-text`, `bge-m3`, etc.).
+  - Generación local con Ollama (`phi4-mini` 3.8B por defecto en perfiles `normal`/`phi4`, `gemma3:1b` rápido, `gemma3:4b`, `gemma4:e2b`, `qwen2.5:3b-instruct`).
+  - MMR para diversidad, compresión de fragmentos por ventana de máxima densidad de tokens, rerank LLM opcional y CrossEncoder opcional.
+  - API FastAPI con OpenAPI y streaming NDJSON real (incluye atajo instantáneo para saludos).
+  - Frontend web estático servido por FastAPI o Nginx, historial persistente en `localStorage`, modo claro/noche y estimación de impacto ambiental por consulta.
+  - Suite de evaluación (`Hit@k`, `MRR`, `nDCG`, QA con citas, determinismo y planner NBA) y **119 tests unitarios**.
 
 ## Arquitectura
 
@@ -132,8 +136,13 @@ nba-rag-assistant/
 │       ├── sources.py
 │       └── sqlite_store.py
 ├── tests/
+│   ├── test_api_module.py
+│   ├── test_evaluation.py
 │   ├── test_nba_tools.py
-│   └── test_rag_core.py
+│   ├── test_rag_core.py
+│   └── test_user_documents.py
+├── screenshots/
+│   └── ...
 ├── tools/
 │   └── qdrant/
 └── web/
@@ -543,6 +552,9 @@ Endpoints:
 - `GET /api/status`: estado del índice, backend vectorial, Qdrant, runtime
   Ollama, aceleración e impacto.
 - `GET /api/models`: modelos detectados, sugeridos y perfiles.
+- `GET /api/documents`: lista los documentos propios indexados (`user/*`).
+- `DELETE /api/documents?source_file=user/...`: elimina un documento propio de
+  Qdrant, del índice léxico auxiliar FTS5 y de `data/uploads/`.
 - `POST /api/documents/upload`: subida compatible de un documento.
 - `POST /api/documents/upload-batch`: indexado secuencial de hasta 10 documentos,
   con resultados y errores independientes por archivo.
@@ -556,9 +568,10 @@ Payload principal de `POST /api/ask-stream`:
   "mode": "answer",
   "responseProfile": "normal",
   "source": "auto",
-  "topK": 3,
-  "maxChunkChars": 520,
-  "model": "gemma3:4b",
+  "sourceFile": null,
+  "topK": 5,
+  "maxChunkChars": 650,
+  "model": "phi4-mini",
   "embeddingModel": "google:auto-free",
   "useMMR": true,
   "enableRerank": false
@@ -779,10 +792,10 @@ source .venv/bin/activate
 python scripts/web_chat.py
 ```
 
-Antes de enseñar o defender:
+Verificación antes de desplegar o compartir:
 
 ```bash
-python -m unittest discover -s tests
+PYTHONPATH=.:src .venv/bin/pytest
 python scripts/evaluate_retrieval.py --request-delay 1
 python scripts/evaluate_nba_planner.py
 ```
