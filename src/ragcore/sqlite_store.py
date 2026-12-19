@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
@@ -102,9 +103,14 @@ FTS_SPANISH_STOPWORDS = {
 }
 
 
+def _fold_accents(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
+
+
 def fts_query_for_text(text: str, max_terms: int = 16) -> str:
     tokens = [
-        t for t in re.findall(r"[A-Za-z0-9]+", text.lower())
+        t for t in re.findall(r"[a-z0-9]+", _fold_accents(text.lower()))
         if len(t) > 2 and t not in FTS_SPANISH_STOPWORDS
     ]
     seen = set()

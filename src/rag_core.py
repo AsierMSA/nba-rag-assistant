@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
@@ -1216,7 +1217,7 @@ def build_answer_prompt(
             "'cual', 'la anterior' o 'segun lo dicho'. No la trates como fuente: "
             f"{evidence_rule}"
         )
-    profile_instruction = response_profile_instruction(response_profile)
+    profile_instruction = response_profile_instruction(response_profile, document_scope=document_scope)
     if document_scope == "user":
         return (
             "Eres un asistente de analisis documental de proposito general. "
@@ -1306,7 +1307,7 @@ def context_scope_for_answer(contexts: list[ChunkRecord]) -> str:
     return "nba"
 
 
-def response_profile_instruction(response_profile: str) -> str:
+def response_profile_instruction(response_profile: str, document_scope: str = "nba") -> str:
     normalized = (response_profile or "normal").strip().lower()
     if normalized == "fast":
         return (
@@ -1317,6 +1318,12 @@ def response_profile_instruction(response_profile: str) -> str:
             "- Perfil Precisa: incluye condiciones, excepciones relevantes y una comparacion compacta cuando ayude.\n"
         )
     if normalized == "expert":
+        if document_scope == "user":
+            return (
+                "- Perfil Tecnica: utiliza la terminologia exacta de los documentos recuperados, "
+                "separa regla base, excepciones o condiciones y efecto practico cuando el texto lo permita. "
+                "Si falta una cifra, requisito o condicion exacta, indicalo sin inferirlo.\n"
+            )
         return (
             "- Perfil Tecnica: responde para alguien que ya entiende la NBA. Usa terminologia tecnica "
             "sin simplificar en exceso: cap hold, apron, exception, Team Salary, Tax Level, Bird rights, "
@@ -1341,7 +1348,40 @@ def response_profile_instruction(response_profile: str) -> str:
 
 def looks_like_spanish(text: str) -> bool:
     lowered = text.lower()
-    markers = ("¿", "qué", "que ", "cuál", "regla", "pasos", "falta", "salario", "vigente", "actual")
+    markers = (
+        "¿",
+        "¡",
+        "qué",
+        "que ",
+        "cuál",
+        "cual ",
+        "quién",
+        "quien ",
+        "cuándo",
+        "cuando ",
+        "dónde",
+        "donde ",
+        "cómo",
+        "como ",
+        "regla",
+        "pasos",
+        "falta",
+        "salario",
+        "vigente",
+        "actual",
+        "documento",
+        "archivo",
+        "resume",
+        "explica",
+        "según",
+        "segun ",
+        "sobre ",
+        "el ",
+        "la ",
+        "los ",
+        "las ",
+        "del ",
+    )
     return any(marker in lowered for marker in markers)
 
 
@@ -1435,8 +1475,24 @@ def dot_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     return sum(a * b for a, b in zip(vec_a, vec_b))
 
 
+def fold_accents(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
+
+
+def fold_for_search_preserve_len(text: str) -> str:
+    """Devuelve texto en minusculas sin tildes manteniendo 1:1 los indices sobre NFC."""
+    folded_chars: list[str] = []
+    for ch in text:
+        base = "".join(
+            part for part in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(part)
+        )
+        folded_chars.append(base[0].lower() if len(base) == 1 else ch.lower())
+    return "".join(folded_chars)
+
+
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-zA-Z0-9]+", text.lower())
+    return re.findall(r"[a-z0-9]+", fold_accents(text.lower()))
 
 
 def informative_tokens(text: str) -> set[str]:
@@ -1444,18 +1500,19 @@ def informative_tokens(text: str) -> set[str]:
 
 
 def compress_chunk_for_question(question: str, content: str, max_chars: int) -> str:
-    compact = content.replace("\n", " ").strip()
+    compact = unicodedata.normalize("NFC", content.replace("\n", " ").strip())
     if len(compact) <= max_chars:
         return compact
 
-    lowered_content = compact.lower()
-    target = extract_definition_target(question)
+    lowered_content = fold_for_search_preserve_len(compact)
+    is_user_doc = lowered_content.startswith("document:") and "nba collective bargaining" not in lowered_content[:80] and "official nba playing rules" not in lowered_content[:80]
+    target = None if is_user_doc else extract_definition_target(question)
     if target:
         definition_patterns = definition_patterns_for_question(
             question, detect_source_preference(question)
         )
         for pattern in definition_patterns:
-            position = lowered_content.find(pattern.lower())
+            position = lowered_content.find(fold_for_search_preserve_len(pattern))
             if position != -1:
                 start = position
                 end = min(len(compact), position + max_chars)
@@ -1467,18 +1524,52 @@ def compress_chunk_for_question(question: str, content: str, max_chars: int) -> 
                 return snippet
 
     question_tokens = sorted(informative_tokens(question), key=len, reverse=True)
-
-    for token in question_tokens:
-        position = lowered_content.find(token.lower())
-        if position != -1:
-            start = max(0, position - (max_chars // 2))
+    if question_tokens:
+        # Encuentra la ventana con mayor densidad de tokens distintos de la pregunta
+        match_positions: list[tuple[int, str]] = []
+        for token in question_tokens:
+            for m in re.finditer(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", lowered_content):
+                match_positions.append((m.start(), token))
+        if match_positions:
+            match_positions.sort()
+            best_pos = match_positions[0][0]
+            best_score: tuple[int, int] = (-1, -1)
+            for pos, _ in match_positions:
+                win_start = max(0, pos - (max_chars // 3))
+                win_end = min(len(compact), win_start + max_chars)
+                in_window = [tok for p, tok in match_positions if win_start <= p < win_end]
+                candidate_score = (len(set(in_window)), len(in_window))
+                if candidate_score > best_score:
+                    best_score = candidate_score
+                    best_pos = pos
+            start = max(0, best_pos - (max_chars // 3))
+            if start > 0:
+                space = compact.rfind(" ", max(0, start - 24), start + 1)
+                if space != -1:
+                    start = space + 1
             end = min(len(compact), start + max_chars)
+            if end < len(compact):
+                space = compact.rfind(" ", max(start + max_chars // 2, end - 30), end)
+                if space != -1:
+                    end = space
             snippet = compact[start:end].strip()
             if start > 0:
                 snippet = "..." + snippet
             if end < len(compact):
                 snippet = snippet + "..."
             return snippet
+
+        for token in question_tokens:
+            position = lowered_content.find(token)
+            if position != -1:
+                start = max(0, position - (max_chars // 2))
+                end = min(len(compact), start + max_chars)
+                snippet = compact[start:end].strip()
+                if start > 0:
+                    snippet = "..." + snippet
+                if end < len(compact):
+                    snippet = snippet + "..."
+                return snippet
 
     return compact[:max_chars].strip() + "..."
 
@@ -1765,16 +1856,19 @@ def lexical_overlap_score(question: str, content: str) -> float:
             exact_phrase_bonus += 1.0
 
     term_bonus = 0.0
+    folded_content = fold_accents(lowered_content)
     for term in question_tokens:
-        if term in lowered_content:
+        if term in folded_content:
             term_bonus += 0.2
 
     return (len(shared) / len(question_tokens)) + exact_phrase_bonus + term_bonus
 
 
-def topic_focus_score(question: str, content: str) -> float:
+def topic_focus_score(question: str, content: str, source_preference: str | None = None) -> float:
+    if source_preference == "user":
+        return 0.0
     target = extract_definition_target(question)
-    variants = definition_target_variants(target, detect_source_preference(question)) if target else []
+    variants = definition_target_variants(target, source_preference or detect_source_preference(question)) if target else []
     lowered_content = content.lower()
     score = 0.0
 
@@ -2112,8 +2206,12 @@ def rank_chunks(
         # Coseno es robusto aunque el indice venga sin normalizar.
         semantic = chunk.score if chunk.score else cosine_similarity(question_embedding, chunk.embedding)
         lexical = lexical_overlap_score(question, chunk.content)
+        is_user_chunk = source_preference == "user" or source_kind_for_file(chunk.source_file) == "user"
+        if is_user_chunk:
+            source_bonus = 0.15 if source_preference == "user" and source_matches(chunk, "user") else 0.0
+            return semantic + (0.65 * lexical) + source_bonus
         definition = definition_pattern_score(question, chunk.content)
-        focus = topic_focus_score(question, chunk.content)
+        focus = topic_focus_score(question, chunk.content, source_preference=source_preference)
         source_bonus = (
             0.15 if source_matches(chunk, source_preference) and source_preference else 0.0
         )

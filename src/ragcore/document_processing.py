@@ -21,8 +21,14 @@ def pdf_to_pages_cached(pdf_path_str: str) -> tuple[str, ...]:
     return tuple(pdf_to_pages(Path(pdf_path_str)))
 
 
+def is_user_source(source_file: str) -> bool:
+    lowered = source_file.lower()
+    return lowered.startswith("user/") or lowered.startswith("uploads/")
+
+
 def pdf_to_pages(pdf_path: Path) -> list[str]:
     import os
+    pages: list[str] = []
     pdftotext_path = os.getenv("PDFTOTEXT_BIN") or "pdftotext"
     resolved_bin = shutil.which(pdftotext_path) or (pdftotext_path if os.path.exists(pdftotext_path) else None)
     if resolved_bin:
@@ -30,18 +36,24 @@ def pdf_to_pages(pdf_path: Path) -> list[str]:
             command = [resolved_bin, "-layout", "-enc", "UTF-8", str(pdf_path), "-"]
             result = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
             raw_text = result.stdout or ""
-            pages = raw_text.split("\f")
+            pages = [normalize_text(page) for page in raw_text.split("\f") if normalize_text(page)]
         except Exception:
             pages = []
-    else:
+    if not pages:
         try:
             from pypdf import PdfReader
         except ImportError as exc:
-            raise RuntimeError(
-                "Para leer PDF instala Poppler (pdftotext) o la dependencia pypdf."
-            ) from exc
-        pages = [(page.extract_text() or "") for page in PdfReader(str(pdf_path)).pages]
-    return [normalize_text(page) for page in pages if normalize_text(page)]
+            if not resolved_bin:
+                raise RuntimeError(
+                    "Para leer PDF instala Poppler (pdftotext) o la dependencia pypdf."
+                ) from exc
+            return []
+        pages = [
+            normalized
+            for page in PdfReader(str(pdf_path)).pages
+            if (normalized := normalize_text(page.extract_text() or ""))
+        ]
+    return pages
 
 
 def text_file_to_pages(path: Path) -> list[str]:
@@ -73,15 +85,36 @@ def docx_to_pages(path: Path) -> list[str]:
         raise RuntimeError("No se pudo interpretar el contenido del DOCX.") from exc
 
     namespace = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    paragraphs: list[str] = []
-    for paragraph in root.iter(f"{namespace}p"):
-        text = "".join(
-            node.text or ""
-            for node in paragraph.iter(f"{namespace}t")
-        ).strip()
-        if text:
-            paragraphs.append(text)
-    normalized = normalize_text("\n\n".join(paragraphs))
+    body = root.find(f"{namespace}body")
+    container = body if body is not None else root
+    blocks: list[str] = []
+
+    for child in container:
+        if child.tag == f"{namespace}p":
+            text = "".join(node.text or "" for node in child.iter(f"{namespace}t")).strip()
+            if text:
+                blocks.append(text)
+        elif child.tag == f"{namespace}tbl":
+            for row in child.findall(f"{namespace}tr"):
+                cells: list[str] = []
+                for cell in row.findall(f"{namespace}tc"):
+                    cell_parts = [
+                        "".join(node.text or "" for node in p.iter(f"{namespace}t")).strip()
+                        for p in cell.findall(f"{namespace}p")
+                    ]
+                    cell_text = " ".join(part for part in cell_parts if part)
+                    if cell_text:
+                        cells.append(cell_text)
+                if cells:
+                    blocks.append(" | ".join(cells))
+
+    if not blocks:
+        for paragraph in root.iter(f"{namespace}p"):
+            text = "".join(node.text or "" for node in paragraph.iter(f"{namespace}t")).strip()
+            if text:
+                blocks.append(text)
+
+    normalized = normalize_text("\n\n".join(blocks))
     return [normalized] if normalized else []
 
 
@@ -287,6 +320,7 @@ def structured_chunk_units(source_file: str, pages: list[str]) -> list[ChunkUnit
 
 def classify_structural_heading(source_file: str, line: str) -> str | None:
     source = source_file.lower()
+    user_doc = is_user_source(source_file)
     markdown_heading = re.match(r"^(#{1,6})\s+\S", line)
     if markdown_heading:
         level = len(markdown_heading.group(1))
@@ -295,20 +329,21 @@ def classify_structural_heading(source_file: str, line: str) -> str | None:
         if level <= 4:
             return "section"
         return "subsection"
-    if re.match(r"^RULE NO\.\s*\d+[A-Z]?[—-]", line, flags=re.IGNORECASE):
-        return "major"
-    if re.match(r"^Section\s+[IVXLCDM]+[—-]", line, flags=re.IGNORECASE):
-        return "section"
-    if "cba" in source:
-        if re.fullmatch(r"ARTICLE\s+[IVXLCDM]+", line, flags=re.IGNORECASE):
+    if not user_doc:
+        if re.match(r"^RULE NO\.\s*\d+[A-Z]?[—-]", line, flags=re.IGNORECASE):
             return "major"
-        if re.match(r"^Section\s+\d+[A-Za-z0-9().-]*\.\s+\S", line):
+        if re.match(r"^Section\s+[IVXLCDM]+[—-]", line, flags=re.IGNORECASE):
             return "section"
-    if "rules" in source or "playing" in source:
-        if re.match(r"^[A-Z]\.\s+\S", line) and len(line) <= 80:
-            return "subsection"
-    if re.fullmatch(r"[A-Z][A-Z0-9 ,.'()/&-]{8,}", line) and len(line) <= 90:
-        return "section" if "cba" in source else "major"
+        if "cba" in source:
+            if re.fullmatch(r"ARTICLE\s+[IVXLCDM]+", line, flags=re.IGNORECASE):
+                return "major"
+            if re.match(r"^Section\s+\d+[A-Za-z0-9().-]*\.\s+\S", line):
+                return "section"
+        if "rules" in source or "playing" in source:
+            if re.match(r"^[A-Z]\.\s+\S", line) and len(line) <= 80:
+                return "subsection"
+    if re.fullmatch(r"[A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9 ,.'()/&-]{8,}", line) and len(line) <= 90:
+        return "section" if (not user_doc and "cba" in source) else "major"
     return None
 
 
@@ -362,10 +397,11 @@ def render_chunk_text(
 
 def document_title_for_source(source_file: str) -> str:
     lowered = source_file.lower()
-    if "cba" in lowered:
-        return "NBA Collective Bargaining Agreement"
-    if "rules" in lowered or "playing" in lowered:
-        return "Official NBA Playing Rules"
+    if not is_user_source(source_file):
+        if "cba" in lowered:
+            return "NBA Collective Bargaining Agreement"
+        if "rules" in lowered or "playing" in lowered:
+            return "Official NBA Playing Rules"
     return Path(source_file).stem.replace("_", " ").replace("-", " ")
 
 

@@ -43,6 +43,14 @@ class ApiModuleTests(unittest.TestCase):
         self.assertIn("localStorage.setItem(CHAT_HISTORY_STORAGE_KEY", javascript)
         self.assertIn("openChatSession(initialChat.id)", javascript)
 
+    def test_greeting_stream_emits_token_and_done_events(self) -> None:
+        import json
+        from ragcore.api import AskRequest, ask_event_stream
+
+        events = [json.loads(line) for line in ask_event_stream(AskRequest(question="holaa"))]
+        self.assertEqual([event["type"] for event in events], ["token", "done"])
+        self.assertTrue(events[0]["token"])
+
 
 if __name__ == "__main__":
     unittest.main()

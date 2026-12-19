@@ -317,6 +317,100 @@ class UserDocumentTests(unittest.TestCase):
         self.assertEqual([item.content for item in results], ["new content"])
         self.assertEqual(results[0].embedding, [0.0, 1.0])
 
+    def test_user_document_title_and_headings_ignore_nba_keywords(self) -> None:
+        from ragcore.document_processing import (
+            classify_structural_heading,
+            document_title_for_source,
+        )
+
+        self.assertEqual(document_title_for_source("user/house_rules.pdf"), "house rules")
+        self.assertEqual(document_title_for_source("user/acuerdo_cba_2026.pdf"), "acuerdo cba 2026")
+        self.assertIsNone(classify_structural_heading("user/house_rules.pdf", "A. First clause"))
+        self.assertEqual(classify_structural_heading("user/manual.md", "# Overview"), "major")
+
+    def test_docx_extraction_preserves_table_rows(self) -> None:
+        path = temporary_test_path(".docx")
+        try:
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main"><w:body>'
+                '<w:p><w:r><w:t>Resumen</w:t></w:r></w:p>'
+                '<w:tbl><w:tr>'
+                '<w:tc><w:p><w:r><w:t>Campo</w:t></w:r></w:p></w:tc>'
+                '<w:tc><w:p><w:r><w:t>Valor</w:t></w:r></w:p></w:tc>'
+                '</w:tr><w:tr>'
+                '<w:tc><w:p><w:r><w:t>Presupuesto</w:t></w:r></w:p></w:tc>'
+                '<w:tc><w:p><w:r><w:t>12.500 EUR</w:t></w:r></w:p></w:tc>'
+                '</w:tr></w:tbl>'
+                '</w:body></w:document>'
+            ).encode("utf-8")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("word/document.xml", xml)
+
+            pages = document_to_pages(path)
+        finally:
+            path.unlink(missing_ok=True)
+
+        self.assertEqual(len(pages), 1)
+        self.assertIn("Campo | Valor", pages[0])
+        self.assertIn("Presupuesto | 12.500 EUR", pages[0])
+
+    def test_spanish_accents_match_in_tokenization_and_compression(self) -> None:
+        content = (
+            "Introducción general sobre la empresa y sus sedes operativas en Europa. "
+            + ("Texto de relleno sin relación con la consulta. " * 12)
+            + "La política de gestión permite solicitar días adicionales de conciliación familiar."
+        )
+        self.assertIn("politica", rag_core.informative_tokens("¿Cuál es la política de gestión?"))
+        snippet = rag_core.compress_chunk_for_question(
+            "politica de gestion conciliacion",
+            content,
+            180,
+        )
+        self.assertIn("política de gestión", snippet)
+        self.assertIn("conciliación", snippet)
+
+    def test_expert_profile_for_user_documents_avoids_nba_jargon(self) -> None:
+        prompt = rag_core.build_answer_prompt(
+            "Explica la cláusula de penalización",
+            ["[Fuente 1] contrato.pdf\nPenalización del 5% por retraso."],
+            response_profile="expert",
+            document_scope="user",
+        )
+        self.assertNotIn("cap hold", prompt)
+        self.assertNotIn("Bird rights", prompt)
+        self.assertIn("terminologia exacta de los documentos recuperados", prompt)
+
+    def test_rank_chunks_isolates_user_documents_from_nba_rules_scoring(self) -> None:
+        nba_chunk = ChunkRecord(
+            "user/contrato.pdf",
+            1,
+            1,
+            0,
+            "Cláusula sobre impuesto de lujo y tax level interno sin relación NBA.",
+            [0.8, 0.2],
+            score=0.70,
+        )
+        exact_chunk = ChunkRecord(
+            "user/contrato.pdf",
+            2,
+            2,
+            1,
+            "El plazo máximo de preaviso para cancelación es de 30 días naturales.",
+            [0.9, 0.1],
+            score=0.85,
+        )
+        ranked = rag_core.rank_chunks(
+            "¿Cuál es el plazo de cancelación?",
+            [1.0, 0.0],
+            [nba_chunk, exact_chunk],
+            top_k=2,
+            source_preference="user",
+            use_mmr=False,
+        )
+        self.assertEqual(ranked[0].chunk_index, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
